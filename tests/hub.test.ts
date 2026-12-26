@@ -210,10 +210,20 @@ test('SSRF protection blocks private/non-https federation feeds and HTML pages r
   await assert.rejects(() => assertSafeFederationUrl('https://localhost/feed.ndjson'));
 
   const { app } = makeTestEnv();
-  for (const route of ['/', '/signal', '/beacon', '/?lang=en', '/signal?lang=en', '/beacon?lang=en']) {
+  for (const route of ['/', '/signal', '/beacon', '/updates', '/?lang=en', '/signal?lang=en', '/beacon?lang=en', '/updates?lang=en']) {
     const res = await app.request(route);
     assert.equal(res.status, 200, `Expected 200 for ${route}`);
   }
+
+  const rssRes = await app.request('/feed.xml');
+  assert.equal(rssRes.status, 200);
+  const rssText = await rssRes.text();
+  assert.match(rssText, /<rss version="2\.0"/);
+
+  const updatesApi = await app.request('/api/v1/updates');
+  assert.equal(updatesApi.status, 200);
+  const updatesBody = (await updatesApi.json()) as { updates: unknown[] };
+  assert.ok(updatesBody.updates.length >= 4);
 
   // Seeded ibuki source key hash wiring sanity
   const db2 = createDatabase({ dbPath: ':memory:', ibukiApiKeyHash: sha256Hex('oms_ibuki_test') });

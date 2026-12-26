@@ -5,6 +5,7 @@ import {
   OMS_SPEC_VERSION,
   type ContributorSummary,
 } from './oms.js';
+import { UPDATES, type UpdateItem } from './updates.js';
 
 export type Locale = 'ja' | 'en';
 
@@ -170,8 +171,8 @@ header {
 }
 
 /* Main & Editorial Rhythm */
-main { padding: 56px 0 88px; }
-@media (max-width: 640px) { main { padding: 36px 0 64px; } }
+main.wrap { padding: 72px 24px 104px; }
+@media (max-width: 640px) { main.wrap { padding: 48px 18px 72px; } }
 
 .meta-line {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -543,10 +544,78 @@ ul.plain-list li {
 }
 ul.plain-list li:last-child { border-bottom: 0; }
 
+/* Updates Changelog List */
+.updates-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.updates-links {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 13px;
+}
+.update-list {
+  border-top: 1px solid var(--border);
+}
+.update-row {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: 12px 28px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--border);
+}
+.update-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--muted);
+  padding-top: 2px;
+  white-space: nowrap;
+}
+.update-tag {
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+  padding: 1px 6px;
+}
+.update-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text);
+  margin: 0 0 4px;
+  line-height: 1.4;
+}
+.update-title a {
+  text-decoration: none;
+  color: var(--text);
+}
+.update-title a:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--text);
+}
+.update-summary {
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  margin: 0;
+  line-height: 1.6;
+}
+@media (max-width: 720px) {
+  .update-row { grid-template-columns: 1fr; gap: 6px; padding: 16px 0; }
+}
+
 /* Footer */
 footer {
   border-top: 1px solid var(--border);
-  padding: 28px 0 40px;
+  padding: 36px 0 56px;
   font-size: 12.5px;
   color: var(--muted);
 }
@@ -614,7 +683,7 @@ function logoSvg(): string {
 function layoutShell(params: {
   locale: Locale;
   title: string;
-  active: 'home' | 'signal' | 'beacon';
+  active: 'home' | 'signal' | 'beacon' | 'updates';
   githubRepoUrl: string;
   extraHead?: string;
   extraScript?: string;
@@ -624,7 +693,14 @@ function layoutShell(params: {
   const altLang = locale === 'ja' ? 'en' : 'ja';
   const altLabel = locale === 'ja' ? 'EN' : 'JA';
   const q = locale === 'en' ? '?lang=en' : '';
-  const path = active === 'home' ? '/' : active === 'signal' ? '/signal' : '/beacon';
+  const path =
+    active === 'home'
+      ? '/'
+      : active === 'signal'
+        ? '/signal'
+        : active === 'beacon'
+          ? '/beacon'
+          : '/updates';
 
   return `<!DOCTYPE html>
 <html lang="${locale}" data-theme="light">
@@ -639,6 +715,7 @@ function layoutShell(params: {
       'Open Mountain Network — Neutral hub for Open Mountain Signal (OMS) cellular data and Open Mountain Beacon (OMB) working group draft.',
     ),
   )}" />
+  <link rel="alternate" type="application/rss+xml" title="Open Mountain Network Updates" href="/feed.xml" />
   <script>${THEME_INIT_SCRIPT}</script>
   ${params.extraHead ?? ''}
   <style>${SHARED_CSS}</style>
@@ -654,6 +731,7 @@ function layoutShell(params: {
         <a href="/${q}" class="${active === 'home' ? 'active' : ''}">${tx(locale, '概要', 'Overview')}</a>
         <a href="/signal${q}" class="${active === 'signal' ? 'active' : ''}">${tx(locale, '電波ハブ', 'Signal')}</a>
         <a href="/beacon${q}" class="${active === 'beacon' ? 'active' : ''}">${tx(locale, 'ビーコン', 'Beacon')}</a>
+        <a href="/updates${q}" class="${active === 'updates' ? 'active' : ''}">${tx(locale, '更新情報', 'Updates')}</a>
         <a href="${esc(githubRepoUrl)}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
         <div class="nav-utils">
           <a href="${path}?lang=${altLang}" class="nav-util">${altLabel}</a>
@@ -683,6 +761,35 @@ function layoutShell(params: {
   <script>${THEME_TOGGLE_SCRIPT}${params.extraScript ?? ''}</script>
 </body>
 </html>`;
+}
+
+function renderUpdateRows(items: UpdateItem[], locale: Locale): string {
+  const q = locale === 'en' ? '?lang=en' : '';
+  return items
+    .map((item) => {
+      const title = tx(locale, item.titleJa, item.titleEn);
+      const summary = tx(locale, item.summaryJa, item.summaryEn);
+      const isExternal = Boolean(item.href?.startsWith('http'));
+      const href = item.href
+        ? isExternal
+          ? item.href
+          : `${item.href}${q}`
+        : null;
+      const titleHtml = href
+        ? `<a href="${esc(href)}"${isExternal ? ' target="_blank" rel="noopener noreferrer"' : ''}>${esc(title)}${isExternal ? ' ↗' : ''}</a>`
+        : esc(title);
+      return `<article class="update-row" id="${esc(item.id)}">
+        <div class="update-meta">
+          <time datetime="${esc(item.date)}">${esc(item.date)}</time>
+          <span class="update-tag">${esc(item.tag)}</span>
+        </div>
+        <div>
+          <h3 class="update-title">${titleHtml}</h3>
+          <p class="update-summary">${esc(summary)}</p>
+        </div>
+      </article>`;
+    })
+    .join('');
 }
 
 export function renderHomePage(params: {
@@ -801,6 +908,19 @@ export function renderHomePage(params: {
             'Rather than one-way publishing, the hub accepts anonymous cell deltas via Push API, manual spot reports from huts and guides, and HTTPS federation feeds — merging everything for everyone.',
           )}</p>
         </div>
+      </div>
+    </section>
+
+    <section class="band">
+      <div class="updates-head">
+        <h2 style="margin:0;">${tx(locale, '更新情報', 'Updates')}</h2>
+        <div class="updates-links">
+          <a href="/feed.xml" class="mono muted" style="font-size:11.5px; text-decoration:none;">RSS ↗</a>
+          <a href="/updates${q}">${tx(locale, 'すべて見る →', 'All updates →')}</a>
+        </div>
+      </div>
+      <div class="update-list">
+        ${renderUpdateRows(UPDATES.slice(0, 4), locale)}
       </div>
     </section>
   `;
@@ -1281,6 +1401,49 @@ export function renderBeaconPage(params: {
     locale,
     title: 'Open Mountain Beacon (OMB) Draft — Open Mountain Network',
     active: 'beacon',
+    githubRepoUrl,
+    body,
+  });
+}
+
+export function renderUpdatesPage(params: {
+  locale: Locale;
+  baseUrl: string;
+  githubRepoUrl: string;
+}): string {
+  const { locale, githubRepoUrl } = params;
+
+  const body = `
+    <section>
+      <div class="meta-line">
+        <span><span class="status-dot live"></span>CHANGELOG</span>
+        <span>·</span>
+        <span>${UPDATES.length} ENTRIES</span>
+      </div>
+      <h1>${tx(locale, '更新情報', 'Updates & Changelog')}</h1>
+      <p class="lead">${tx(
+        locale,
+        'Open Mountain Network ハブ、OMS 仕様・API、計測 SDK、OMB 準備会ドラフトの更新履歴です。',
+        'Release notes and announcements for the Open Mountain Network hub, OMS specifications, Expo SDK, and OMB working group drafts.',
+      )}</p>
+      <div class="actions">
+        <a class="btn" href="/feed.xml">RSS Feed</a>
+        <a class="btn" href="/api/v1/updates">JSON API</a>
+        <a class="text-link" href="${esc(githubRepoUrl)}/commits/main" target="_blank" rel="noopener noreferrer">${tx(locale, 'GitHub コミット履歴', 'Commit history')} ↗</a>
+      </div>
+    </section>
+
+    <section class="band" style="border-top:0; margin-top:40px; padding-top:0;">
+      <div class="update-list">
+        ${renderUpdateRows(UPDATES, locale)}
+      </div>
+    </section>
+  `;
+
+  return layoutShell({
+    locale,
+    title: 'Updates — Open Mountain Network',
+    active: 'updates',
     githubRepoUrl,
     body,
   });

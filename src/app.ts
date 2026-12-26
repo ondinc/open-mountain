@@ -20,7 +20,14 @@ import {
   validateCellDeltas,
   type SignalSampleInput,
 } from './oms.js';
-import { renderBeaconPage, renderHomePage, renderSignalHubPage, type Locale } from './views.js';
+import { UPDATES, renderUpdatesRss } from './updates.js';
+import {
+  renderBeaconPage,
+  renderHomePage,
+  renderSignalHubPage,
+  renderUpdatesPage,
+  type Locale,
+} from './views.js';
 
 export type AppConfig = {
   db: DatabaseSync;
@@ -141,6 +148,19 @@ export function createApp(config: AppConfig): Hono {
     return c.html(renderBeaconPage({ locale, baseUrl, githubRepoUrl }));
   });
 
+  app.get('/updates', (c) => {
+    const locale = resolveLocale(c.req.query('lang'));
+    const baseUrl = resolveBaseUrl(c.req.url, c.req.raw.headers, config.publicBaseUrl);
+    return c.html(renderUpdatesPage({ locale, baseUrl, githubRepoUrl }));
+  });
+
+  app.get('/feed.xml', (c) => {
+    const baseUrl = resolveBaseUrl(c.req.url, c.req.raw.headers, config.publicBaseUrl);
+    c.header('Content-Type', 'application/rss+xml; charset=utf-8');
+    c.header('Cache-Control', 'public, max-age=300, s-maxage=900');
+    return c.body(renderUpdatesRss(baseUrl));
+  });
+
   // --- Public Open Data APIs (CC0-1.0, CORS *) ---
   app.options('/api/v1/signal.geojson', (c) => {
     applyOpenDataHeaders(c);
@@ -206,6 +226,21 @@ export function createApp(config: AppConfig): Hono {
       specVersion: OMS_SPEC_VERSION,
       license: OMS_LICENSE,
       contributors: listContributors(db),
+    });
+  });
+
+  app.options('/api/v1/updates', (c) => {
+    applyOpenDataHeaders(c);
+    return c.body(null, 204);
+  });
+
+  app.get('/api/v1/updates', (c) => {
+    applyOpenDataHeaders(c);
+    c.header('Cache-Control', 'public, max-age=300, s-maxage=900');
+    return c.json({
+      specVersion: OMS_SPEC_VERSION,
+      license: OMS_LICENSE,
+      updates: UPDATES,
     });
   });
 
