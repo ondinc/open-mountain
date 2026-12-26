@@ -135,12 +135,12 @@ fn layout_shell(
         <a href="/developers{q}" class="{c_dev}">{t_dev}</a>
         <a href="/updates{q}" class="{c_updates}">{t_updates}</a>
         <a href="{gh}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
-        <div class="nav-utils">
-          <a href="{path}?lang={alt_lang}" class="nav-util">{alt_label}</a>
-          <span style="color:var(--border-strong);font-size:11px;">/</span>
-          <button id="theme-toggle" type="button" class="nav-util" aria-label="Toggle theme">DARK</button>
-        </div>
       </nav>
+      <div class="nav-utils">
+        <a href="{path}?lang={alt_lang}" class="nav-util">{alt_label}</a>
+        <span style="color:var(--border-strong);font-size:11px;">/</span>
+        <button id="theme-toggle" type="button" class="nav-util" aria-label="Toggle theme">DARK</button>
+      </div>
     </div>
   </header>
   <main class="wrap">
@@ -218,9 +218,9 @@ pub fn render_home_page(locale: Locale, github_repo_url: &str, stats: &HubStats)
         <span>·</span>
         <span>OMB v{OMB_SPEC_VERSION} LIVE</span>
         <span>·</span>
-        <span>RUST + POSTGRES 17</span>
-        <span>·</span>
         <span>DATA {OMS_LICENSE}</span>
+        <span>·</span>
+        <span>CODE APACHE-2.0</span>
       </div>
       <h1>{h1}</h1>
       <p class="lead">{lead}</p>
@@ -252,6 +252,19 @@ pub fn render_home_page(locale: Locale, github_repo_url: &str, stats: &HubStats)
     </section>
 
     <section class="band" style="border-top:0; margin-top:44px; padding-top:0;">
+      <div class="cols-2">
+        <div>
+          <h2>{why_h}</h2>
+          <p class="small">{why_p}</p>
+        </div>
+        <div>
+          <h2>{what_h}</h2>
+          <p class="small">{what_p}</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="band">
       <div class="cols-3">
         <div class="col-item">
           <div class="col-index"><span>01</span><span class="col-status"><span class="status-dot neutral"></span>EXTERNAL</span></div>
@@ -297,37 +310,49 @@ pub fn render_home_page(locale: Locale, github_repo_url: &str, stats: &HubStats)
       </div>
       <div class="update-list">{upd_rows}</div>
     </section>"#,
-        h1 = tx(locale, "山の「生きている安全レイヤー」を、開く。", "Open, neutral safety layers for the mountains."),
+        h1 = tx(locale, "山の安全情報を、みんなで開く。", "Open safety infrastructure for the mountains."),
         lead = tx(
             locale,
-            "静的な登山道は OpenStreetMap (OSM) に任せ、既存地図に載らない「実測の携帯電波分布 (OMS)」と「圏外すれ違い・固定局見守り規格 (OMB)」を、1社に囲い込まず複数アプリ・山小屋・大会・自治体で共有する中立ハブです。",
-            "Static trails belong in OpenStreetMap (OSM). Open Mountain Network hosts the missing live mountain safety layers — real-world cellular signal coverage (OMS) and the interoperable offline proximity beacon protocol (OMB) — openly shared across apps, huts, races, and authorities.",
+            "山で迷ったり動けなくなったりしたとき、「あと数メートル登れば電波が入る場所」や「圏外ですれ違った人の記録」は、そのまま命を救う手がかりになります。Open Mountain Network は、こうした山の安全に直結する情報を特定のアプリや会社に囲い込まず、登山者・アプリ開発者・山小屋・大会・救助関係者が共有できるようにする中立のオープン基盤です。",
+            "In the mountains, knowing where a weak cellular signal actually reaches—or sharing an offline proximity sighting when someone goes missing—can save a life. Open Mountain Network is a neutral, open foundation so hikers, map apps, mountain huts, race organizers, and rescue teams can share these safety layers across apps instead of locking them inside a single vendor.",
         ),
-        btn_signal = tx(locale, "電波マップ・ハブを開く", "Open Signal Hub"),
+        btn_signal = tx(locale, "電波マップを見る", "Open Signal Map"),
         btn_beacon = tx(locale, "すれ違い通信 (OMB)", "Beacon Hub (OMB)"),
         btn_dev = tx(locale, "開発者向け", "Developers"),
-        btn_src = tx(locale, "ソースコード", "Source code"),
+        btn_src = tx(locale, "GitHub", "GitHub"),
         rss_href = tx(locale, "/feed.xml?lang=ja", "/feed.xml"),
         gh = esc(github_repo_url),
         cells = fmt_num(stats.total_cells),
         samples = fmt_num(stats.total_samples),
         sources = fmt_num(stats.registered_sources),
         last_obs = esc(stats.last_observed_date.as_deref().unwrap_or("—")),
+        why_h = tx(locale, "なぜつくるのか — 山にある2つの壁", "Why we build this — two gaps in mountain safety"),
+        why_p = tx(
+            locale,
+            "携帯会社のエリアマップは山間部では粗く、「稜線の数メートルだけ入る」といった実測情報は個人の経験に埋もれています。また、圏外でのすれ違い通信や位置共有もアプリごとに分断されており、違うアプリを使う登山者同士は助け合えません。雪崩ビーコンがメーカーを越えて世界共通の 457 kHz で統一されているように、命に関わる安全の土台は会社を越えてつながるべきだと考えています。",
+            "Carrier coverage maps are too coarse in the backcountry, leaving life-saving knowledge—like a single 10-meter ridge spot with reception—trapped in personal memory. Offline proximity relays are also fragmented by vendor, so hikers using different apps cannot help each other. Just as avalanche transceivers standardized on 457 kHz across brands, mountain safety layers should work across every app and device.",
+        ),
+        what_h = tx(locale, "何を実現したいのか — 2つのオープン基盤", "What we are building — two shared open layers"),
+        what_p = tx(
+            locale,
+            "登山道などの静かな地図は OpenStreetMap に任せ、その上に不足している「生きた安全情報」を重ねます。①普段の山行ログから約11m四方の実測電波マップ（OMS）を育てて誰でも使えるパブリックデータにすること、②誰の位置も運営者すら見られない暗号化方式で、アプリや専用端末を越えて圏外のすれ違い記録を届け合う共通ハブ（OMB）を広げること——この2つを中立に育てていくのが目標です。",
+            "Instead of duplicating OpenStreetMap trails, we focus on two live safety layers: (1) Open Mountain Signal (OMS), an ~11m real-world cellular coverage map built from anonymized hike logs and released into the public domain (CC0-1.0); and (2) Open Mountain Beacon (OMB), an end-to-end encrypted blind relay so different apps and hardware beacons can interoperate off-grid without exposing anyone's location.",
+        ),
         osm_desc = tx(
             locale,
-            "登山道・林道・地物などの静的ジオメトリ。重複する地図DBは作らず、既存の世界標準を利用し還元します。",
+            "登山道・林道・地物などの静的な地図データ。重複する地図DBは作らず、既存の世界標準を利用し還元します。",
             "Static trail geometry and terrain features. We reuse and contribute back to OSM instead of duplicating it.",
         ),
         oms_desc = tx(
             locale,
-            "登山者・ランナー・山小屋の実測から集約する約11m四方の携帯電波メッシュ。ZXYタイル・Push投入・Pull連携に対応します。",
-            "Real-world cellular reception mesh at ~11m resolution aggregated via ZXY tiles, open read, push ingest, and pull federation APIs.",
+            "登山者・ランナー・山小屋の実測から集約する約11m四方の実測電波マップ。緊急時の通信地点探しや、大会の救護・ライブ配信設計にも活用できます。",
+            "An ~11m real-world cellular coverage mesh aggregated from hikers, runners, and huts—useful for emergency calls, rescue planning, and race operations.",
         ),
         oms_cta = tx(locale, "マップと参加方法 →", "Explore map & participate →"),
         omb_desc = tx(
             locale,
-            "雪崩ビーコン 457 kHz の現代版を目指す、圏外すれ違い・固定局見守り規格。E2EE 盲目郵便局として稼働中です。",
-            "Interoperable offline safety beacon (\"digital 457 kHz\") running as an E2EE blind post office relay.",
+            "15分ごとに変わる一時IDとエンドツーエンド暗号化でプライバシーを守りつつ、アプリや専用端末を越えて圏外のすれ違い記録を届け合う共通ハブです。",
+            "A shared blind post office relay using 15-minute rotating ephemeral IDs and end-to-end encryption so different apps and beacons can interoperate off-grid.",
         ),
         omb_cta = tx(locale, "ハブと仕様を見る →", "Explore hub & spec →"),
         neutral_h = tx(locale, "中立性と出口の保証", "Neutrality & Open Exit"),
