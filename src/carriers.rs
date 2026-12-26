@@ -492,7 +492,7 @@ fn carrier_index() -> &'static CarrierIndex {
                 }
             }
         }
-        substring_aliases.sort_by(|a, b| b.0.chars().count().cmp(&a.0.chars().count()));
+        substring_aliases.sort_by_key(|a| std::cmp::Reverse(a.0.chars().count()));
         CarrierIndex {
             code_to_entry,
             mccmnc_to_code,
