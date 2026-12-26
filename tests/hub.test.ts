@@ -1,0 +1,229 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createApp } from '../src/app.js';
+import { createDatabase } from '../src/db.js';
+import { aggregateRawSamples, assertSafeFederationUrl, sha256Hex } from '../src/oms.js';
+
+function makeTestEnv() {
+  const adminToken = 'test-admin-secret-token';
+  const db = createDatabase({ dbPath: ':memory:' });
+  const app = createApp({
+    db,
+    adminToken,
+    publicBaseUrl: 'https://openmountain.example',
+    spotRateLimitPerMin: 2,
+    applyRateLimitPerMin: 2,
+  });
+  return { db, app, adminToken };
+}
+
+test('aggregateRawSamples trims 200m endpoints and caps 3 samples per cell', () => {
+  const samples = [
+    { lat: 35.0, lon: 135.0, reachable: true, carrier: '44010', dbm: -90 },
+    // within 200m of start -> trimmed
+    { lat: 35.0005, lon: 135.0, reachable: true, carrier: '44010', dbm: -92 },
+    // middle cell repeated 5 times -> capped at 3
+    { lat: 35.01, lon: 135.01, reachable: true, carrier: 'docomo', dbm: -95, radio: 'lte' },
+    { lat: 35.01, lon: 135.01, reachable: true, carrier: 'docomo', dbm: -97, radio: 'lte' },
+    { lat: 35.01, lon: 135.01, reachable: false, carrier: 'docomo', radio: 'none' },
+    { lat: 35.01, lon: 135.01, reachable: true, carrier: 'docomo', dbm: -80, radio: '5g' },
+    { lat: 35.01, lon: 135.01, reachable: true, carrier: 'docomo', dbm: -80, radio: '5g' },
+    // end point -> trimmed
+    { lat: 35.02, lon: 135.02, reachable: true, carrier: '44010', dbm: -88 },
+  ];
+
+  const { deltas, acceptedSamples, trimmedSamples } = aggregateRawSamples(samples);
+  assert.equal(trimmedSamples, 3);
+  assert.equal(acceptedSamples, 3);
+  assert.equal(deltas.length, 1);
+  assert.equal(deltas[0]?.carrier, 'docomo');
+  assert.equal(deltas[0]?.sampleCount, 3);
+  assert.equal(deltas[0]?.reachableCount, 2);
+  assert.equal(deltas[0]?.offlineCount, 1);
+  assert.equal(deltas[0]?.dbmSum, -192);
+});
+
+test('partner ingest, multi-source aggregation, and instant quarantine via pause', async () => {
+  const { app, adminToken } = makeTestEnv();
+
+  // Admin auth required
+  const unauth = await app.request('/api/v1/admin/sources', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'app-a', name: 'App A', kind: 'app' }),
+  });
+  assert.equal(unauth.status, 401);
+
+  // Issue keys for two independent sources
+  const resA = await app.request('/api/v1/admin/sources', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+    body: JSON.stringify({ id: 'app-a', name: 'App A', kind: 'app' }),
+  });
+  assert.equal(resA.status, 201);
+  const { apiKey: keyA } = (await resA.json()) as { apiKey: string };
+
+  const resB = await app.request('/api/v1/admin/sources', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+    body: JSON.stringify({ id: 'hut-b', name: 'Hut B', kind: 'hut' }),
+  });
+  assert.equal(resB.status, 201);
+  const { apiKey: keyB } = (await resB.json()) as { apiKey: string };
+
+  // App A pushes pre-aggregated cells (no raw GPS needed)
+  const ingestA = await app.request('/api/v1/signal/ingest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${keyA}` },
+    body: JSON.stringify({
+      cells: [
+        {
+          latIdx: 350221,
+          lonIdx: 1357964,
+          carrier: 'docomo',
+          sampleCount: 4,
+          reachableCount: 4,
+          dbmSum: -360,
+          dbmCount: 4,
+          lastObservedDate: '2026-12-26',
+        },
+      ],
+    }),
+  });
+  assert.equal(ingestA.status, 200);
+
+  // Hut B pushes same cell with au carrier
+  const ingestB = await app.request('/api/v1/signal/ingest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-OMS-Contributor-Key': keyB },
+    body: JSON.stringify({
+      cells: [
+        {
+          latIdx: 350221,
+          lonIdx: 1357964,
+          carrier: 'au',
+          sampleCount: 2,
+          reachableCount: 0,
+          lastObservedDate: '2026-12-26',
+        },
+      ],
+    }),
+  });
+  assert.equal(ingestB.status, 200);
+
+  // Combined GeoJSON merges both sources
+  const geoAll = await app.request('/api/v1/signal.geojson');
+  assert.equal(geoAll.status, 200);
+  assert.equal(geoAll.headers.get('access-control-allow-origin'), '*');
+  assert.equal(geoAll.headers.get('x-oms-license'), 'CC0-1.0');
+  const bodyAll = (await geoAll.json()) as {
+    summary: { totalCells: number; totalSamples: number; activeSources: number };
+    features: Array<{ properties: { id: string; sourceCount: number; carrierBreakdown: Array<{ carrier: string }> } }>;
+  };
+  assert.equal(bodyAll.summary.totalCells, 1);
+  assert.equal(bodyAll.summary.totalSamples, 6);
+  assert.equal(bodyAll.summary.activeSources, 2);
+  assert.equal(bodyAll.features[0]?.properties.id, 'oms:350221:1357964');
+  assert.equal(bodyAll.features[0]?.properties.sourceCount, 2);
+  assert.equal(bodyAll.features[0]?.properties.carrierBreakdown.length, 2);
+
+  // Pause Hut B -> its data immediately disappears without affecting App A
+  const pauseRes = await app.request('/api/v1/admin/sources/hut-b', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+    body: JSON.stringify({ status: 'paused' }),
+  });
+  assert.equal(pauseRes.status, 200);
+
+  const geoAfter = (await app.request('/api/v1/signal.geojson')).json() as Promise<{
+    summary: { totalSamples: number; activeSources: number };
+  }>;
+  assert.equal((await geoAfter).summary.totalSamples, 4);
+  assert.equal((await geoAfter).summary.activeSources, 1);
+
+  // Paused key cannot ingest
+  const blocked = await app.request('/api/v1/signal/ingest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${keyB}` },
+    body: JSON.stringify({ cells: [{ latIdx: 350000, lonIdx: 1350000, carrier: 'au', sampleCount: 1, reachableCount: 1 }] }),
+  });
+  assert.equal(blocked.status, 403);
+
+  // NDJSON works and filters by carrier & bbox
+  const ndjson = await app.request('/api/v1/signal.ndjson?carrier=docomo&bbox=135.7,35.0,135.9,35.1');
+  assert.equal(ndjson.status, 200);
+  const lines = (await ndjson.text()).trim().split('\n');
+  assert.equal(lines.length, 1);
+  assert.match(lines[0] ?? '', /oms:350221:1357964/);
+});
+
+test('spot report rate limiting and partner application flow', async () => {
+  const { app, adminToken } = makeTestEnv();
+
+  const r1 = await app.request('/api/v1/signal/spot-report', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.1' },
+    body: JSON.stringify({ lat: 35.1234, lon: 135.5678, carrier: 'softbank', status: 'weak' }),
+  });
+  assert.equal(r1.status, 200);
+
+  const r2 = await app.request('/api/v1/signal/spot-report', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.1' },
+    body: JSON.stringify({ lat: 35.1234, lon: 135.5678, carrier: 'softbank', status: 'good' }),
+  });
+  assert.equal(r2.status, 200);
+
+  // 3rd request within 1 min hits limit
+  const r3 = await app.request('/api/v1/signal/spot-report', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.1' },
+    body: JSON.stringify({ lat: 35.1234, lon: 135.5678, carrier: 'softbank', status: 'good' }),
+  });
+  assert.equal(r3.status, 429);
+
+  // Partner application
+  const apply = await app.request('/api/v1/contributors/apply', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.2' },
+    body: JSON.stringify({
+      orgName: 'Alpine Hut',
+      kind: 'hut',
+      contactEmail: 'info@alpine-hut.example',
+      websiteUrl: 'https://alpine-hut.example',
+    }),
+  });
+  assert.equal(apply.status, 201);
+
+  const apps = await app.request('/api/v1/admin/applications', {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(apps.status, 200);
+  const appsBody = (await apps.json()) as { applications: Array<{ org_name: string }> };
+  assert.equal(appsBody.applications[0]?.org_name, 'Alpine Hut');
+});
+
+test('SSRF protection blocks private/non-https federation feeds and HTML pages render 200', async () => {
+  await assert.rejects(() => assertSafeFederationUrl('http://example.com/feed.ndjson'));
+  await assert.rejects(() => assertSafeFederationUrl('https://127.0.0.1/feed.ndjson'));
+  await assert.rejects(() => assertSafeFederationUrl('https://169.254.169.254/latest/meta-data'));
+  await assert.rejects(() => assertSafeFederationUrl('https://localhost/feed.ndjson'));
+
+  const { app } = makeTestEnv();
+  for (const route of ['/', '/signal', '/beacon', '/?lang=en', '/signal?lang=en', '/beacon?lang=en']) {
+    const res = await app.request(route);
+    assert.equal(res.status, 200, `Expected 200 for ${route}`);
+  }
+
+  // Seeded ibuki source key hash wiring sanity
+  const db2 = createDatabase({ dbPath: ':memory:', ibukiApiKeyHash: sha256Hex('oms_ibuki_test') });
+  const app2 = createApp({ db: db2 });
+  const ing = await app2.request('/api/v1/signal/ingest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer oms_ibuki_test' },
+    body: JSON.stringify({
+      cells: [{ latIdx: 350221, lonIdx: 1357964, carrier: 'rakuten', sampleCount: 1, reachableCount: 1 }],
+    }),
+  });
+  assert.equal(ing.status, 200);
+});

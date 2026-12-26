@@ -1,0 +1,485 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { Hono } from 'hono';
+import {
+  OMS_LICENSE,
+  OMS_SPEC_VERSION,
+  aggregateRawSamples,
+  assertSafeFederationUrl,
+  generateApiKey,
+  getHubStats,
+  listContributors,
+  normalizeCarrier,
+  normalizeRadio,
+  normalizeSourceId,
+  queryAggregatedGeoJson,
+  queryAggregatedNdjson,
+  sha256Hex,
+  syncFederationFeed,
+  timingSafeEqualHex,
+  upsertCellDeltas,
+  validateCellDeltas,
+  type SignalSampleInput,
+} from './oms.js';
+import { renderBeaconPage, renderHomePage, renderSignalHubPage, type Locale } from './views.js';
+
+export type AppConfig = {
+  db: DatabaseSync;
+  adminToken?: string | null;
+  publicBaseUrl?: string | null;
+  githubRepoUrl?: string | null;
+  spotRateLimitPerMin?: number;
+  applyRateLimitPerMin?: number;
+  fetchImpl?: typeof fetch;
+};
+
+type RateBucket = { count: number; resetAt: number };
+
+function createMemoryRateLimiter(limit: number, windowMs: number) {
+  const buckets = new Map<string, RateBucket>();
+  return (key: string): boolean => {
+    const now = Date.now();
+    // Periodically prune expired entries so memory stays bounded
+    if (buckets.size > 5000) {
+      for (const [k, v] of buckets.entries()) {
+        if (v.resetAt <= now) buckets.delete(k);
+      }
+    }
+    const existing = buckets.get(key);
+    if (!existing || existing.resetAt <= now) {
+      buckets.set(key, { count: 1, resetAt: now + windowMs });
+      return true;
+    }
+    if (existing.count >= limit) return false;
+    existing.count += 1;
+    return true;
+  };
+}
+
+function extractClientKey(headers: Headers): string {
+  const forwarded = headers.get('x-forwarded-for');
+  if (forwarded) return forwarded.split(',')[0]?.trim() || 'unknown';
+  return headers.get('cf-connecting-ip')?.trim() || headers.get('x-real-ip')?.trim() || 'local';
+}
+
+function extractBearer(headers: Headers): string | null {
+  const auth = headers.get('authorization');
+  if (auth && auth.toLowerCase().startsWith('bearer ')) {
+    const token = auth.slice(7).trim();
+    if (token) return token;
+  }
+  const alt = headers.get('x-oms-contributor-key')?.trim();
+  return alt || null;
+}
+
+function resolveLocale(langParam: string | undefined): Locale {
+  return langParam?.toLowerCase() === 'en' ? 'en' : 'ja';
+}
+
+function resolveBaseUrl(reqUrl: string, headers: Headers, configured?: string | null): string {
+  if (configured?.trim()) return configured.trim().replace(/\/+$/, '');
+  const fwdHost = headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  const host = fwdHost || headers.get('host')?.trim();
+  if (host) {
+    const proto = headers.get('x-forwarded-proto')?.split(',')[0]?.trim() || 'https';
+    return `${proto}://${host}`.replace(/\/+$/, '');
+  }
+  return new URL(reqUrl).origin.replace(/\/+$/, '');
+}
+
+const VALID_KINDS = new Set(['app', 'hut', 'race', 'municipality', 'community', 'federation']);
+
+function applyOpenDataHeaders(c: { header: (k: string, v: string) => void }): void {
+  c.header('Access-Control-Allow-Origin', '*');
+  c.header('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  c.header('Access-Control-Allow-Headers', 'Content-Type');
+  c.header('X-OMS-Spec-Version', OMS_SPEC_VERSION);
+  c.header('X-OMS-License', OMS_LICENSE);
+}
+
+export function createApp(config: AppConfig): Hono {
+  const { db } = config;
+  const adminToken = config.adminToken ?? process.env.OMS_ADMIN_TOKEN ?? null;
+  const githubRepoUrl =
+    config.githubRepoUrl?.trim() ||
+    process.env.GITHUB_REPO_URL?.trim() ||
+    'https://github.com/ondinc/open-mountain';
+
+  const checkSpotLimit = createMemoryRateLimiter(config.spotRateLimitPerMin ?? 10, 60_000);
+  const checkApplyLimit = createMemoryRateLimiter(config.applyRateLimitPerMin ?? 5, 60_000);
+
+  const app = new Hono();
+
+  app.use('/api/v1/*', async (c, next) => {
+    await next();
+    c.header('X-OMS-Spec-Version', OMS_SPEC_VERSION);
+    c.header('X-OMS-License', OMS_LICENSE);
+  });
+
+  app.get('/healthz', (c) =>
+    c.json({ ok: true, service: 'open-mountain-hub', specVersion: OMS_SPEC_VERSION }),
+  );
+
+  // --- Public HTML Portal ---
+  app.get('/', (c) => {
+    const locale = resolveLocale(c.req.query('lang'));
+    const baseUrl = resolveBaseUrl(c.req.url, c.req.raw.headers, config.publicBaseUrl);
+    const stats = getHubStats(db);
+    return c.html(renderHomePage({ locale, baseUrl, githubRepoUrl, stats }));
+  });
+
+  app.get('/signal', (c) => {
+    const locale = resolveLocale(c.req.query('lang'));
+    const baseUrl = resolveBaseUrl(c.req.url, c.req.raw.headers, config.publicBaseUrl);
+    const stats = getHubStats(db);
+    const contributors = listContributors(db);
+    return c.html(renderSignalHubPage({ locale, baseUrl, githubRepoUrl, stats, contributors }));
+  });
+
+  app.get('/beacon', (c) => {
+    const locale = resolveLocale(c.req.query('lang'));
+    const baseUrl = resolveBaseUrl(c.req.url, c.req.raw.headers, config.publicBaseUrl);
+    return c.html(renderBeaconPage({ locale, baseUrl, githubRepoUrl }));
+  });
+
+  // --- Public Open Data APIs (CC0-1.0, CORS *) ---
+  app.options('/api/v1/signal.geojson', (c) => {
+    applyOpenDataHeaders(c);
+    return c.body(null, 204);
+  });
+  app.options('/api/v1/signal.ndjson', (c) => {
+    applyOpenDataHeaders(c);
+    return c.body(null, 204);
+  });
+  app.options('/api/v1/stats', (c) => {
+    applyOpenDataHeaders(c);
+    return c.body(null, 204);
+  });
+  app.options('/api/v1/contributors', (c) => {
+    applyOpenDataHeaders(c);
+    return c.body(null, 204);
+  });
+
+  app.get('/api/v1/signal.geojson', (c) => {
+    applyOpenDataHeaders(c);
+    c.header('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
+    if (c.req.query('download') === '1') {
+      c.header('Content-Disposition', 'attachment; filename="open-mountain-signal.geojson"');
+    }
+    const geojson = queryAggregatedGeoJson(db, {
+      carrier: c.req.query('carrier'),
+      bbox: c.req.query('bbox'),
+      minSamples: Number(c.req.query('minSamples') ?? 1),
+      source: c.req.query('source'),
+      limit: Number(c.req.query('limit') ?? 10000),
+    });
+    c.header('Content-Type', 'application/geo+json; charset=utf-8');
+    return c.body(JSON.stringify(geojson));
+  });
+
+  app.get('/api/v1/signal.ndjson', (c) => {
+    applyOpenDataHeaders(c);
+    c.header('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
+    if (c.req.query('download') === '1') {
+      c.header('Content-Disposition', 'attachment; filename="open-mountain-signal.ndjson"');
+    }
+    const body = queryAggregatedNdjson(db, {
+      carrier: c.req.query('carrier'),
+      bbox: c.req.query('bbox'),
+      minSamples: Number(c.req.query('minSamples') ?? 1),
+      source: c.req.query('source'),
+      limit: Number(c.req.query('limit') ?? 10000),
+    });
+    c.header('Content-Type', 'application/x-ndjson; charset=utf-8');
+    return c.body(body ? `${body}\n` : '');
+  });
+
+  app.get('/api/v1/stats', (c) => {
+    applyOpenDataHeaders(c);
+    c.header('Cache-Control', 'public, max-age=30, s-maxage=120');
+    return c.json(getHubStats(db));
+  });
+
+  app.get('/api/v1/contributors', (c) => {
+    applyOpenDataHeaders(c);
+    c.header('Cache-Control', 'public, max-age=30, s-maxage=120');
+    return c.json({
+      specVersion: OMS_SPEC_VERSION,
+      license: OMS_LICENSE,
+      contributors: listContributors(db),
+    });
+  });
+
+  // --- Contributor Push Ingest API ---
+  app.post('/api/v1/signal/ingest', async (c) => {
+    const key = extractBearer(c.req.raw.headers);
+    if (!key) {
+      return c.json({ error: 'Missing contributor API key' }, 401);
+    }
+    const presentedHash = sha256Hex(key);
+    const activeSources = db
+      .prepare('SELECT id, api_key_hash, status FROM sources WHERE api_key_hash IS NOT NULL')
+      .all() as unknown as Array<{ id: string; api_key_hash: string; status: string }>;
+
+    const matched = activeSources.find((s) => timingSafeEqualHex(s.api_key_hash, presentedHash));
+    if (!matched) {
+      return c.json({ error: 'Invalid contributor API key' }, 401);
+    }
+    if (matched.status !== 'active') {
+      return c.json({ error: 'Contributor source is currently paused' }, 403);
+    }
+
+    let body: { samples?: unknown; cells?: unknown };
+    try {
+      body = (await c.req.json()) as { samples?: unknown; cells?: unknown };
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+
+    let acceptedSamples = 0;
+    let trimmedSamples = 0;
+    let updatedCells = 0;
+
+    if (Array.isArray(body.samples) && body.samples.length > 0) {
+      const agg = aggregateRawSamples(body.samples as SignalSampleInput[]);
+      acceptedSamples += agg.acceptedSamples;
+      trimmedSamples += agg.trimmedSamples;
+      updatedCells += upsertCellDeltas(db, matched.id, agg.deltas);
+    }
+
+    if (Array.isArray(body.cells) && body.cells.length > 0) {
+      const deltas = validateCellDeltas(body.cells);
+      acceptedSamples += deltas.reduce((sum, d) => sum + d.sampleCount, 0);
+      updatedCells += upsertCellDeltas(db, matched.id, deltas);
+    }
+
+    if (updatedCells === 0 && acceptedSamples === 0) {
+      return c.json({ error: 'No valid samples or cells provided' }, 400);
+    }
+
+    return c.json({
+      ok: true,
+      sourceId: matched.id,
+      acceptedSamples,
+      trimmedSamples,
+      updatedCells,
+    });
+  });
+
+  // --- Public Rate-Limited Spot Report ---
+  app.post('/api/v1/signal/spot-report', async (c) => {
+    const clientKey = extractClientKey(c.req.raw.headers);
+    if (!checkSpotLimit(clientKey)) {
+      return c.json({ error: 'Too many spot reports. Please wait a minute.' }, 429);
+    }
+
+    let body: {
+      lat?: number;
+      lon?: number;
+      carrier?: string;
+      status?: string;
+      radio?: string;
+    };
+    try {
+      body = (await c.req.json()) as typeof body;
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+
+    const lat = Number(body.lat);
+    const lon = Number(body.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      return c.json({ error: 'Valid latitude and longitude are required' }, 400);
+    }
+    const status = typeof body.status === 'string' ? body.status.toLowerCase() : '';
+    if (status !== 'good' && status !== 'weak' && status !== 'offline') {
+      return c.json({ error: 'Status must be good, weak, or offline' }, 400);
+    }
+
+    const carrier = normalizeCarrier(body.carrier);
+    const reachable = status !== 'offline';
+    const level = status === 'good' ? 4 : status === 'weak' ? 1 : 0;
+    const radio = status === 'offline' ? 'none' : normalizeRadio(body.radio);
+
+    const { deltas } = aggregateRawSamples(
+      [{ lat, lon, carrier, reachable, level, radio }],
+      { trimRadiusM: 0, maxPerCell: 1 },
+    );
+    const updatedCells = upsertCellDeltas(db, 'community-spot', deltas);
+
+    return c.json({
+      ok: true,
+      sourceId: 'community-spot',
+      updatedCells,
+      cellId: deltas[0] ? `oms:${deltas[0].latIdx}:${deltas[0].lonIdx}` : null,
+    });
+  });
+
+  // --- Partner / Federation Application ---
+  app.post('/api/v1/contributors/apply', async (c) => {
+    const clientKey = extractClientKey(c.req.raw.headers);
+    if (!checkApplyLimit(clientKey)) {
+      return c.json({ error: 'Too many submissions. Please try again later.' }, 429);
+    }
+
+    let body: {
+      orgName?: string;
+      kind?: string;
+      contactEmail?: string;
+      websiteUrl?: string;
+      feedUrl?: string;
+      message?: string;
+    };
+    try {
+      body = (await c.req.json()) as typeof body;
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+
+    const orgName = (body.orgName ?? '').trim().slice(0, 120);
+    const contactEmail = (body.contactEmail ?? '').trim().slice(0, 160);
+    const kind = VALID_KINDS.has((body.kind ?? '').trim().toLowerCase())
+      ? (body.kind ?? '').trim().toLowerCase()
+      : 'app';
+    const websiteUrl = (body.websiteUrl ?? '').trim().slice(0, 240) || null;
+    const feedUrl = (body.feedUrl ?? '').trim().slice(0, 300) || null;
+    const message = (body.message ?? '').trim().slice(0, 1500) || null;
+
+    if (!orgName || !contactEmail || !contactEmail.includes('@')) {
+      return c.json({ error: 'Organization name and valid contact email are required' }, 400);
+    }
+    if (websiteUrl && !/^https?:\/\//i.test(websiteUrl)) {
+      return c.json({ error: 'Website URL must start with http:// or https://' }, 400);
+    }
+    if (feedUrl && !/^https:\/\//i.test(feedUrl)) {
+      return c.json({ error: 'Federation feed URL must start with https://' }, 400);
+    }
+
+    const result = db
+      .prepare(`
+        INSERT INTO partner_applications (org_name, kind, contact_email, website_url, feed_url, message, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
+      `)
+      .run(orgName, kind, contactEmail, websiteUrl, feedUrl, message, new Date().toISOString());
+
+    return c.json({ ok: true, id: Number(result.lastInsertRowid) }, 201);
+  });
+
+  // --- Admin Endpoints (protected by OMS_ADMIN_TOKEN) ---
+  app.use('/api/v1/admin/*', async (c, next) => {
+    const configured = adminToken?.trim();
+    if (!configured) {
+      return c.json({ error: 'Admin API disabled (OMS_ADMIN_TOKEN not configured)' }, 503);
+    }
+    const token = extractBearer(c.req.raw.headers);
+    if (!token || !timingSafeEqualHex(sha256Hex(token), sha256Hex(configured))) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+    await next();
+  });
+
+  app.post('/api/v1/admin/sources', async (c) => {
+    let body: {
+      id?: string;
+      name?: string;
+      kind?: string;
+      websiteUrl?: string;
+      rotateKey?: boolean;
+    };
+    try {
+      body = (await c.req.json()) as typeof body;
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+
+    const id = normalizeSourceId(body.id);
+    if (!id) {
+      return c.json({ error: 'id must be lowercase alphanumeric/hyphen (2-48 chars)' }, 400);
+    }
+    const name = (body.name ?? '').trim().slice(0, 100);
+    if (!name) {
+      return c.json({ error: 'name is required' }, 400);
+    }
+    const kind = VALID_KINDS.has((body.kind ?? '').trim().toLowerCase())
+      ? (body.kind ?? '').trim().toLowerCase()
+      : 'app';
+    const websiteUrl = (body.websiteUrl ?? '').trim().slice(0, 240) || null;
+    const apiKey = generateApiKey('oms_');
+    const apiKeyHash = sha256Hex(apiKey);
+    const nowIso = new Date().toISOString();
+
+    const existing = db.prepare('SELECT id FROM sources WHERE id = ?').get(id) as { id: string } | undefined;
+    if (existing) {
+      if (body.rotateKey === false) {
+        db.prepare('UPDATE sources SET name = ?, kind = ?, website_url = ? WHERE id = ?').run(
+          name,
+          kind,
+          websiteUrl,
+          id,
+        );
+        return c.json({ ok: true, id, name, kind, websiteUrl, keyRotated: false });
+      }
+      db.prepare(
+        'UPDATE sources SET name = ?, kind = ?, website_url = ?, api_key_hash = ? WHERE id = ?',
+      ).run(name, kind, websiteUrl, apiKeyHash, id);
+    } else {
+      db.prepare(`
+        INSERT INTO sources (id, name, kind, website_url, api_key_hash, status, created_at)
+        VALUES (?, ?, ?, ?, ?, 'active', ?)
+      `).run(id, name, kind, websiteUrl, apiKeyHash, nowIso);
+    }
+
+    return c.json({ ok: true, id, name, kind, websiteUrl, apiKey, keyRotated: true }, 201);
+  });
+
+  app.patch('/api/v1/admin/sources/:id', async (c) => {
+    const id = normalizeSourceId(c.req.param('id'));
+    if (!id) return c.json({ error: 'Invalid source id' }, 400);
+    let body: { status?: string };
+    try {
+      body = (await c.req.json()) as { status?: string };
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    if (body.status !== 'active' && body.status !== 'paused') {
+      return c.json({ error: 'status must be active or paused' }, 400);
+    }
+    const res = db.prepare('UPDATE sources SET status = ? WHERE id = ?').run(body.status, id);
+    if (Number(res.changes) === 0) return c.json({ error: 'Source not found' }, 404);
+    return c.json({ ok: true, id, status: body.status });
+  });
+
+  app.post('/api/v1/admin/federation/sync', async (c) => {
+    let body: { sourceId?: string; feedUrl?: string };
+    try {
+      body = (await c.req.json()) as { sourceId?: string; feedUrl?: string };
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+    const sourceId = normalizeSourceId(body.sourceId);
+    if (!sourceId || !body.feedUrl) {
+      return c.json({ error: 'sourceId and feedUrl are required' }, 400);
+    }
+    const exists = db.prepare('SELECT id FROM sources WHERE id = ?').get(sourceId);
+    if (!exists) return c.json({ error: 'Source not found' }, 404);
+
+    try {
+      await assertSafeFederationUrl(body.feedUrl);
+      const result = await syncFederationFeed(db, sourceId, body.feedUrl, config.fetchImpl);
+      return c.json({ ok: true, sourceId, ...result });
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : 'Federation sync failed' },
+        400,
+      );
+    }
+  });
+
+  app.get('/api/v1/admin/applications', (c) => {
+    const rows = db
+      .prepare('SELECT id, org_name, kind, contact_email, website_url, feed_url, message, status, created_at FROM partner_applications ORDER BY id DESC LIMIT 200')
+      .all();
+    return c.json({ ok: true, applications: rows });
+  });
+
+  return app;
+}

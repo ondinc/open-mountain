@@ -1,0 +1,17 @@
+services:
+  open-mountain-hub:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      OMS_DB_PATH: /data/oms.db
+      # Set a strong random token to enable /api/v1/admin/* endpoints:
+      # OMS_ADMIN_TOKEN: change-me
+      # PUBLIC_BASE_URL: https://openmountain.org
+    volumes:
+      - oms_data:/data
+    restart: unless-stopped
+
+volumes:
+  oms_data:
