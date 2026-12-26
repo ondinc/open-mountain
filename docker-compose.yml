@@ -1,17 +1,29 @@
 services:
-  open-mountain-hub:
+  hub:
     build: .
     ports:
       - "8080:8080"
     environment:
-      PORT: "8080"
-      OMS_DB_PATH: /data/oms.db
-      # Set a strong random token to enable /api/v1/admin/* endpoints:
-      # OMS_ADMIN_TOKEN: change-me
-      # PUBLIC_BASE_URL: https://openmountain.org
+      - PORT=8080
+      - DATABASE_URL=${DATABASE_URL:-}
+      - OMS_DB_PATH=/data/oms.db
+      - OMS_ADMIN_TOKEN=${OMS_ADMIN_TOKEN:-}
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-http://localhost:8080}
     volumes:
-      - oms_data:/data
+      - oms-data:/data
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    profiles: ["pg"]
+    environment:
+      - POSTGRES_DB=omn
+      - POSTGRES_USER=omn
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-omn-local-dev}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
     restart: unless-stopped
 
 volumes:
-  oms_data:
+  oms-data:
+  pg-data:

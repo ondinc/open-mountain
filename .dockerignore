@@ -1,3 +1,4 @@
+target
 node_modules
 dist
 .git
@@ -11,3 +12,4 @@ packages
 .env
 .env.*
 .DS_Store
+pangea.yaml

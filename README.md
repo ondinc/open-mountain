@@ -1,87 +1,53 @@
-# Open Mountain Network (`openmountain.org`)
+# Open Mountain Network
 
-**Open Mountain Network** is an open, neutral hub for living mountain safety layers that complement **OpenStreetMap (OSM)**:
+Neutral, open-source hub and specifications for living mountain safety layers:
 
-| Layer | Role | License | Status |
-| --- | --- | --- | --- |
-| **OpenStreetMap (OSM)** | Static trails & terrain (existing standard) | ODbL | Live (external) |
-| **Open Mountain Signal (OMS)** | Real-world mountain cellular reception mesh (`0.0001°` ≈ 11m × 9m) | **CC0-1.0** (data) / **Apache-2.0** (code) | **Live Hub (v0.1)** |
-| **Open Mountain Beacon (OMB)** | Offline proximity / fixed-station safety beacon protocol ("digital 457 kHz") | Draft | **Working Group Draft** (pending FTO & safety review) |
+- **Open Mountain Signal (OMS v0.1)** — Real-world mountain cellular reception mesh (`0.0001°`, ~11m × 9m) published under **CC0-1.0**, with pre-aggregated ZXY zoom pyramid tiles (`z2` / `z5` / `z8` / `z11` / `z13+`).
+- **Open Mountain Beacon (OMB v0.1)** — Off-grid BLE encounter relay ("Blind Post Office") using 15-minute rotating ephemeral IDs and X25519 / AES-256-GCM end-to-end encryption (`omb-x25519-aes256gcm-v1`, 72h auto-expiry).
+- Static trail geometry belongs in **OpenStreetMap (OSM)**.
 
----
+## Architecture (v0.2 — Rust + PostgreSQL 17 / SQLite)
 
-## Neutral Governance Statement / 中立運営方針
+- **Runtime**: Single-binary Rust (`Tokio` + `Axum` + `sqlx`)
+- **Storage**: Dual backend — **PostgreSQL 17** (`DATABASE_URL=postgresql://...`) for stateless multi-replica production deployments, or **SQLite** (`OMS_DB_PATH`) for zero-config self-hosting
+- **Write throughput**: Group-commit MPSC write batchers coalescing concurrent OMS cell updates and OMB sighting submissions into bulk transactions
+- **Read throughput**: Pre-aggregated ZXY tile rollups (`/api/v1/oms/tiles/{z}/{x}/{y}.geojson|.json`), bounded LRU response cache with `ETag` (`304`) & pre-compressed `gzip`, SQL-level stats aggregation, and constant-memory streaming NDJSON exports (`?stream=1`)
 
-- **Initial Maintainer**: OND Inc. (IBUKI) provides the initial hosting infrastructure and reference implementation.
-- **No Lock-In**: All hub code is licensed under **Apache-2.0**, aggregated OMS datasets are dedicated to the public domain under **CC0-1.0**, and the repository and domain (`openmountain.org`) are structured to transfer cleanly to a neutral multi-stakeholder steering committee once formed.
-- **Equal Participation**: IBUKI participates as a regular contributor (`source_id = "ibuki"`) alongside any other hiking app, mountain hut, race organizer, municipality, or community contributor.
-- **OMB Boundary**: The Open Mountain Beacon (OMB) section is strictly a **working group draft** for open discussion. It does not ship live safety tracking or relay software pending formal patent FTO, privacy, and safety review.
-
----
-
-## Repository Layout
-
-- `src/` — Hono + `node:sqlite` hub server, OMS aggregation/export API, contributor Push Ingest API, Federation Pull sync, spot reports, partner applications, and bilingual (JA/EN) portal UI
-- `tests/` — Automated API, aggregation, source-isolation, privacy-trim, and SSRF tests
-- `docs/oms-spec-v0.1.md` — OMS v0.1 Read, Push Ingest, and Federation specification
-- `docs/omb-charter-draft.md` — OMB Working Group Draft charter
-- `packages/oms-expo-signal/` — Brand-neutral Expo/React Native native module for collecting anonymous OMS cellular samples (Android `TelephonyManager` without `READ_PHONE_STATE`, iOS public `NWPathMonitor`)
-
----
-
-## Quick Start (Self-Hosting)
-
-Requires **Node.js >= 22.13** (uses built-in `node:sqlite`, zero native C++ compilation).
+## Quickstart (Local)
 
 ```bash
-npm install
-npm run typecheck
-npm test
-PORT=8080 OMS_DB_PATH=./oms.db OMS_ADMIN_TOKEN=replace-with-strong-secret npm run dev
-```
+# Zero-config SQLite mode
+OMS_DB_PATH=./oms.db cargo run --release
 
-Or with Docker:
-
-```bash
-docker compose up --build
+# Or run tests & lints
+cargo test --all-targets
+cargo clippy --all-targets -- -D warnings
 ```
 
 ### Environment Variables
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `PORT` | `8080` | HTTP listen port |
-| `OMS_DB_PATH` | `/data/oms.db` | SQLite database path (WAL mode) |
-| `OMS_ADMIN_TOKEN` | unset | Bearer token protecting `/api/v1/admin/*` endpoints (returns `503` if unset) |
-| `PUBLIC_BASE_URL` | auto | Canonical public origin displayed in docs/links (e.g. `https://openmountain.org`) |
-| `OMS_IBUKI_API_KEY_HASH` | unset | Optional SHA-256 hex hash to pre-authorize the `ibuki` contributor source |
-| `GITHUB_REPO_URL` | `https://github.com/ondinc/open-mountain` | Repo link shown in portal UI |
+| Variable | Description |
+| --- | --- |
+| `PORT` | HTTP port (default: `8080`) |
+| `DATABASE_URL` | PostgreSQL 17 URL (optional; falls back to SQLite when unset) |
+| `PANGEA_POSTGRES_CA_PEM` | Private CA PEM for TLS `verify-ca` PostgreSQL connections |
+| `OMS_DB_PATH` | SQLite file path when `DATABASE_URL` is unset (default: `/data/oms.db`) |
+| `OMS_ADMIN_TOKEN` | Bearer token for `/api/v1/admin/*` and `/api/v1/omb/admin/*` |
+| `PUBLIC_BASE_URL` | Canonical public URL (e.g. `https://openmountain.org`) |
+| `OMS_IBUKI_API_KEY_HASH` | Optional SHA-256 hex hash seeding source `ibuki` |
+| `OMB_IBUKI_PUBLIC_KEY_B64` | Optional raw 32-byte X25519 public key (base64) seeding issuer `0100` |
+| `OMB_IBUKI_API_KEY_HASH` | Optional SHA-256 hex hash for issuer `0100` pull/relay auth |
+| `OMB_IBUKI_KEY_ID` | Optional key ID for issuer `0100` (default: `ibuki-k1`) |
 
----
+## Key Endpoints
 
-## API Overview
-
-### Public Read Endpoints (`CC0-1.0`, CORS `*`)
-- `GET /healthz` — health check
-- `GET /api/v1/signal.geojson?carrier=all&bbox=minLon,minLat,maxLon,maxLat&minSamples=1&source=...`
-- `GET /api/v1/signal.ndjson` (same query parameters)
-- `GET /api/v1/stats` — total cells, samples, and carrier distribution
-- `GET /api/v1/contributors` — active contributing sources and their cell/sample counts
-
-### Contribution Endpoints
-- `POST /api/v1/signal/ingest` — Partner Push Ingest API (`Authorization: Bearer <contributor-key>` or `X-OMS-Contributor-Key`). Accepts raw `samples` (automatically trimmed 200m from endpoints & capped at 3/cell/batch) OR pre-aggregated anonymous `cells` deltas.
-- `POST /api/v1/signal/spot-report` — Rate-limited single-point manual report into `community-spot` (e.g. mountain huts, guides, field checks).
-- `POST /api/v1/contributors/apply` — Register interest as an app partner, mountain hut, race organizer, or federation feed provider.
-
-### Admin / Moderation Endpoints (`OMS_ADMIN_TOKEN`)
-- `POST /api/v1/admin/sources` — Create/update a source and issue or rotate its contributor API key (returns plaintext key once; stores only SHA-256 hash).
-- `PATCH /api/v1/admin/sources/:id` — Pause or resume a source for instant quarantine of bad/spam data.
-- `POST /api/v1/admin/federation/sync` — Register and pull-sync an external HTTPS `CC0` OMS GeoJSON/NDJSON feed.
-- `GET /api/v1/admin/applications` — List partner applications.
-
----
+- Portal: `/`, `/signal`, `/signal/spec`, `/beacon`, `/beacon/spec`, `/updates`, `/feed.xml`
+- OMS Read: `/api/v1/oms/tiles/{z}/{x}/{y}.geojson`, `/api/v1/oms/tiles/{z}/{x}/{y}.json`, `/api/v1/signal.geojson`, `/api/v1/signal.ndjson?stream=1`, `/api/v1/stats`, `/api/v1/contributors`, `/api/v1/updates`
+- OMS Write: `POST /api/v1/signal/ingest`, `POST /api/v1/signal/spot-report`, `POST /api/v1/contributors/apply`
+- OMB v0.1: `GET /api/v1/omb/issuers`, `GET /api/v1/omb/stats`, `POST /api/v1/omb/sightings`, `GET /api/v1/omb/issuers/{issuerId}/sightings`
+- Health: `GET /healthz`
 
 ## Licenses
 
-- Hub server, SDK, and tooling code: **[Apache-2.0](./LICENSE)**
-- Aggregated OMS signal datasets: **[CC0-1.0](./DATA-LICENSE)**
+- Hub source code & Expo SDK (`packages/oms-expo-signal`): **Apache-2.0** (`LICENSE`)
+- Aggregated OMS data: **CC0-1.0** (`DATA-LICENSE`)

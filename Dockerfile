@@ -1,24 +1,23 @@
-FROM node:24-slim AS builder
+FROM rust:1-bookworm AS builder
 WORKDIR /app
-COPY package.json package-lock.json* ./
-RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
-COPY tsconfig.json ./
+
+COPY Cargo.toml Cargo.lock* ./
+COPY assets ./assets
 COPY src ./src
-RUN npm run build && npm prune --omit=dev
+RUN cargo build --release --locked || cargo build --release
 
-FROM node:24-slim AS runner
+FROM debian:bookworm-slim AS runner
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --no-create-home omn
+
 WORKDIR /app
-ENV NODE_ENV=production
+COPY --from=builder /app/target/release/open-mountain-hub /usr/local/bin/open-mountain-hub
+
+USER 10001
 ENV PORT=8080
-ENV OMS_DB_PATH=/data/oms.db
-
-RUN mkdir -p /data && chown -R node:node /data /app
-COPY --from=builder --chown=node:node /app/package.json ./
-COPY --from=builder --chown=node:node /app/node_modules ./node_modules
-COPY --from=builder --chown=node:node /app/dist ./dist
-
-USER node
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
-CMD ["node", "dist/server.js"]
+  CMD curl -sf "http://127.0.0.1:${PORT}/healthz" >/dev/null || exit 1
+CMD ["open-mountain-hub"]
