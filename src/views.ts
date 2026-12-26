@@ -1063,7 +1063,7 @@ export function renderSignalHubPage(params: {
       <div class="actions">
         <a class="btn btn-primary" href="/api/v1/signal.geojson?download=1">GeoJSON</a>
         <a class="btn" href="/api/v1/signal.ndjson?download=1">NDJSON</a>
-        <a class="text-link" href="/signal/spec${q}">${tx(locale, '技術仕様（正本）', 'Technical Specification')} →</a>
+        <a class="text-link" href="/signal/spec${q}">${tx(locale, '技術仕様', 'Technical Specification')} →</a>
         <a class="text-link" href="${esc(githubRepoUrl)}/tree/main/packages/oms-expo-signal" target="_blank" rel="noopener noreferrer">${tx(locale, '計測 SDK (Expo)', 'Expo SDK')} ↗</a>
       </div>
     </section>
@@ -1712,13 +1712,13 @@ export function renderSignalSpecPage(params: {
         <span>·</span>
         <span>DATA ${OMS_LICENSE}</span>
         <span>·</span>
-        <span>CANONICAL REFERENCE</span>
+        <span>REFERENCE</span>
       </div>
-      <h1>${tx(locale, 'OMS v0.1 技術仕様（正本）', 'OMS v0.1 Technical Specification')}</h1>
+      <h1>${tx(locale, 'OMS v0.1 技術仕様', 'OMS v0.1 Technical Specification')}</h1>
       <p class="lead">${tx(
         locale,
-        'Open Mountain Signal (OMS) のデータモデル、0.0001° メッシュ計算、端末計測方式、プライバシー 4 重ガード、キャリア正規化、API・高負荷配信設計、先行事例との補完関係をまとめた正本リファレンスです。',
-        'Canonical reference covering the OMS data model, 0.0001° grid math, mobile measurement architecture, 4-layer privacy safeguards, carrier codes, APIs, caching, and related projects.',
+        'Open Mountain Signal (OMS) のデータモデル、0.0001° メッシュ計算、端末計測方式、プライバシー 4 重ガード、キャリア正規化、API・高負荷配信設計、先行事例との補完関係をまとめた技術リファレンスです。',
+        'Technical reference covering the OMS data model, 0.0001° grid math, mobile measurement architecture, 4-layer privacy safeguards, carrier codes, APIs, caching, and related projects.',
       )}</p>
       <div class="actions">
         <a class="btn btn-primary" href="/signal${q}">${tx(locale, '電波マップ・ハブへ', 'Open Signal Hub')}</a>

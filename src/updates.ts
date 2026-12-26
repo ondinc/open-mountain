@@ -28,7 +28,7 @@ export const UPDATES: UpdateItem[] = [
     id: '2026-12-26-spec-and-cache',
     date: '2026-12-26',
     tag: 'OMS',
-    titleJa: '技術仕様の正本 (/signal/spec) を統合し、ETag・gzip スナップショットキャッシュを導入',
+    titleJa: '技術仕様 (/signal/spec) を統合し、ETag・gzip スナップショットキャッシュを導入',
     titleEn: 'Consolidated authoritative /signal/spec and added ETag/gzip snapshot caching',
     summaryJa:
       'プライバシー 4 重ガード・OS 計測方式・先行事例比較・全フィールド表を /signal/spec に一本化し、読み取り API へインメモリ LRU キャッシュ・ETag (304)・gzip 圧縮および SQLite 読み取りチューニングを追加しました。',
