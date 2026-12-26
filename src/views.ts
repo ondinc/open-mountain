@@ -942,6 +942,7 @@ export function renderSignalHubPage(params: {
   contributors: ContributorSummary[];
 }): string {
   const { locale, baseUrl, githubRepoUrl, stats, contributors } = params;
+  const q = locale === 'en' ? '?lang=en' : '';
   const geojsonUrl = `${baseUrl}/api/v1/signal.geojson`;
   const ndjsonUrl = `${baseUrl}/api/v1/signal.ndjson`;
   const ingestUrl = `${baseUrl}/api/v1/signal/ingest`;
@@ -976,7 +977,7 @@ export function renderSignalHubPage(params: {
       <div class="actions">
         <a class="btn btn-primary" href="/api/v1/signal.geojson?download=1">GeoJSON</a>
         <a class="btn" href="/api/v1/signal.ndjson?download=1">NDJSON</a>
-        <a class="text-link" href="${esc(githubRepoUrl)}/blob/main/docs/oms-spec-v0.1.md" target="_blank" rel="noopener noreferrer">${tx(locale, '技術仕様', 'Specification')} ↗</a>
+        <a class="text-link" href="/signal/spec${q}">${tx(locale, '技術仕様（正本）', 'Technical Specification')} →</a>
         <a class="text-link" href="${esc(githubRepoUrl)}/tree/main/packages/oms-expo-signal" target="_blank" rel="noopener noreferrer">${tx(locale, '計測 SDK (Expo)', 'Expo SDK')} ↗</a>
       </div>
     </section>
@@ -1133,6 +1134,7 @@ curl "${esc(ndjsonUrl)}?bbox=135.7,34.9,135.9,35.1"</code></pre>
   -H "Authorization: Bearer $OMS_CONTRIBUTOR_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{"cells":[{"latIdx":350221,"lonIdx":1357964,"carrier":"docomo","sampleCount":3,"reachableCount":3,"dbmSum":-276,"dbmCount":3}]}'</code></pre>
+      <p class="small" style="margin-top:16px;"><a href="/signal/spec${q}">${tx(locale, '完全な技術仕様・プライバシー設計・キャリアコード・先行事例比較を見る →', 'Read the full technical specification, privacy model, carrier codes, and related projects →')}</a></p>
       <div class="note-line">${esc(locale === 'en' ? OMS_DISCLAIMER_EN : OMS_DISCLAIMER_JA)}</div>
     </section>
   `;
@@ -1444,6 +1446,305 @@ export function renderUpdatesPage(params: {
     locale,
     title: 'Updates — Open Mountain Network',
     active: 'updates',
+    githubRepoUrl,
+    body,
+  });
+}
+
+export function renderSignalSpecPage(params: {
+  locale: Locale;
+  baseUrl: string;
+  githubRepoUrl: string;
+}): string {
+  const { locale, baseUrl, githubRepoUrl } = params;
+  const q = locale === 'en' ? '?lang=en' : '';
+  const sampleJson = `{
+  "type": "FeatureCollection",
+  "specVersion": "${OMS_SPEC_VERSION}",
+  "license": "${OMS_LICENSE}",
+  "generatedAt": "2026-12-26T05:00:00Z",
+  "gridDegrees": 0.0001,
+  "minSamples": 1,
+  "summary": {
+    "totalCells": 1,
+    "totalSamples": 12,
+    "byCarrier": { "docomo": 6, "au": 4, "softbank": 2, "rakuten": 0, "unknown": 0 },
+    "activeSources": 2,
+    "lastObservedDate": "2026-12-26"
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [135.7964, 35.0221] },
+      "properties": {
+        "id": "oms:350221:1357964",
+        "latIdx": 350221,
+        "lonIdx": 1357964,
+        "carrier": "all",
+        "status": "good",
+        "confidence": "high",
+        "sampleCount": 12,
+        "reachableRate": 0.92,
+        "avgDbm": -96,
+        "avgLevel": 3,
+        "avgRttMs": 84,
+        "dominantRadio": "lte",
+        "lastObservedDate": "2026-12-26",
+        "sourceCount": 2,
+        "carrierBreakdown": [
+          { "carrier": "docomo", "status": "good", "sampleCount": 6, "reachableRate": 1.0, "avgDbm": -91, "avgLevel": 3, "avgRttMs": 72, "dominantRadio": "lte" }
+        ]
+      }
+    }
+  ]
+}`;
+
+  const body = `
+    <section>
+      <div class="meta-line">
+        <span><span class="status-dot live"></span>SPECIFICATION v${OMS_SPEC_VERSION}</span>
+        <span>·</span>
+        <span>DATA ${OMS_LICENSE}</span>
+        <span>·</span>
+        <span>CANONICAL REFERENCE</span>
+      </div>
+      <h1>${tx(locale, 'OMS v0.1 技術仕様（正本）', 'OMS v0.1 Technical Specification')}</h1>
+      <p class="lead">${tx(
+        locale,
+        'Open Mountain Signal (OMS) のデータモデル、0.0001° メッシュ計算、端末計測方式、プライバシー 4 重ガード、キャリア正規化、API・高負荷配信設計、先行事例との補完関係をまとめた正本リファレンスです。',
+        'Canonical reference covering the OMS data model, 0.0001° grid math, mobile measurement architecture, 4-layer privacy safeguards, carrier codes, APIs, caching, and related projects.',
+      )}</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="/signal${q}">${tx(locale, '電波マップ・ハブへ', 'Open Signal Hub')}</a>
+        <a class="btn" href="${esc(githubRepoUrl)}/blob/main/docs/oms-spec-v0.1.md" target="_blank" rel="noopener noreferrer">Markdown (GitHub) ↗</a>
+        <a class="text-link" href="${esc(githubRepoUrl)}/tree/main/packages/oms-expo-signal" target="_blank" rel="noopener noreferrer">Expo SDK ↗</a>
+      </div>
+    </section>
+
+    <section class="band">
+      <div class="cols-2">
+        <div>
+          <h2>${tx(locale, '1. 理念と役割分担', '1. Philosophy & Scope')}</h2>
+          <p class="small">${tx(
+            locale,
+            'キャリア公式エリア図はシミュレーションベースであり、深い谷・湿った樹林帯・稜線の陰などの山岳実態を反映しきれないことがあります。一方で、1社や1アプリだけで全国の山を測り切ることは不可能です。',
+            'Carrier coverage maps are simulation-based and often miss deep valleys, wet canopy, and ridge shadows — yet no single app can survey every mountain trail alone.',
+          )}</p>
+          <p class="small">${tx(
+            locale,
+            '静的な登山道の「線」は世界標準の OpenStreetMap (OSM) に委ね、OMS は「実際にどの尾根・谷で電波が届いたか（確認済み圏外を含む）」という生きている安全レイヤーを CC0-1.0 で開きます。',
+            'Static trail geometry stays in OpenStreetMap (OSM). OMS dedicates real-world cellular reachability — including confirmed offline zones — to the public domain under CC0-1.0.',
+          )}</p>
+        </div>
+        <div>
+          <h2>${tx(locale, '2. メッシュ定義（0.0001°）', '2. Grid Definition (0.0001°)')}</h2>
+          <p class="small">${tx(
+            locale,
+            'WGS84 座標を 0.0001°（緯度 35° 付近で緯度約 11m × 経度約 9m）で量子化します。南アルプス等で見られる「数 m だけ電波が入る」ピンポイントな地点を保持するためです。',
+            'WGS84 coordinates are quantized to 0.0001° (~11m lat × ~9m lon around 35°N) so narrow ridge reception spots are preserved rather than smoothed away.',
+          )}</p>
+          <pre><code>latIdx = Math.round(lat * 10000)
+lonIdx = Math.round(lon * 10000)
+id     = "oms:" + latIdx + ":" + lonIdx
+// Roll up to ~111m when zooming out:
+coarse = Math.round(latIdx / 10)</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="band">
+      <h2>${tx(locale, '3. 端末計測の仕組み（OS 制約への対応）', '3. Mobile Measurement Architecture')}</h2>
+      <div class="cols-2">
+        <div>
+          <h3>Android</h3>
+          <p class="small">${tx(
+            locale,
+            'TelephonyManager / CellInfo + ConnectivityManager を使用し、READ_PHONE_STATE 権限なしでキャリア MCC/MNC、通信種別（5G / LTE / 3G / none）、アンテナレベル（0〜4）、受信強度 dBm（-140〜-44）、実測 RTT を取得します。',
+            'Uses TelephonyManager / CellInfo + ConnectivityManager (no READ_PHONE_STATE required) to record carrier MCC/MNC, radio (5g/lte/3g/none), bar level (0–4), dBm (-140 to -44), and measured RTT.',
+          )}</p>
+        </div>
+        <div>
+          <h3>iOS</h3>
+          <p class="small">${tx(
+            locale,
+            'Apple の公開 API（Network.NWPathMonitor）のみで到達可否・セルラー接続有無・RTT を計測します。OS 制約上キャリア自動取得と dBm 取得は不可のため、キャリアは任意のユーザー選択を使用します。10 秒間隔＋圏外⇔圏内切替時は 3 秒デバウンスで即記録します。',
+            'Uses Apple public Network.NWPathMonitor only for reachability, cellular interface state, and RTT. Because iOS restricts carrier/dBm APIs, carrier selection is optional and user-provided. Sampling runs every 10s plus immediate capture on connectivity transitions (3s debounce).',
+          )}</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="band">
+      <h2>${tx(locale, '4. プライバシー 4 重ガード', '4. Four-Layer Privacy Safeguards')}</h2>
+      <div class="cols-2" style="gap:24px 48px;">
+        <div>
+          <div class="mono muted" style="font-size:11px; margin-bottom:4px;">01</div>
+          <h3>${tx(locale, '識別子を一切保存しない', 'Zero Identifiers Stored')}</h3>
+          <p class="small">${tx(locale, '集約テーブル（signal_cells）は構造上、ユーザー ID・端末 ID・山行 ID を保持しません。', 'The aggregation schema holds no user ID, device ID, or activity ID.')}</p>
+        </div>
+        <div>
+          <div class="mono muted" style="font-size:11px; margin-bottom:4px;">02</div>
+          <h3>${tx(locale, '発着 200m の強制除外', '200m Endpoint Trim')}</h3>
+          <p class="small">${tx(locale, '自宅や駐車場付近の混入を防ぐため、生サンプルバッチの開始・終了地点から 200m 以内を自動破棄します。', 'Raw sample batches automatically discard points within 200m of start and end locations.')}</p>
+        </div>
+        <div>
+          <div class="mono muted" style="font-size:11px; margin-bottom:4px;">03</div>
+          <h3>${tx(locale, '滞留バイアス防止（最大 3 件）', 'Dwell Bias Cap (Max 3)')}</h3>
+          <p class="small">${tx(locale, '1 回の送信バッチで同一セルにカウントするのは最大 3 サンプルまでに制限します。', 'At most 3 samples per cell per uploaded batch are counted to prevent dwell bias.')}</p>
+        </div>
+        <div>
+          <div class="mono muted" style="font-size:11px; margin-bottom:4px;">04</div>
+          <h3>${tx(locale, '日付丸め＆信頼度表示', 'Date Coarsening & Confidence')}</h3>
+          <p class="small">${tx(locale, '公開 API は観測日時を UTC の YYYY-MM-DD に丸め、サンプル数に応じた confidence（low / medium / high）を明示します。', 'Exports round observation times to UTC YYYY-MM-DD and include explicit confidence tiers (low/medium/high).')}</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="band">
+      <h2>${tx(locale, '5. キャリア正規化コード', '5. Carrier Normalization Codes')}</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Code</th>
+              <th>MCC/MNC (Japan)</th>
+              <th>${tx(locale, '対象ネットワーク', 'Networks')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td class="mono">docomo</td><td class="mono">44010</td><td>NTT docomo / ahamo / docomo MVNO</td></tr>
+            <tr><td class="mono">au</td><td class="mono">44050–44054</td><td>KDDI / povo / UQ mobile</td></tr>
+            <tr><td class="mono">softbank</td><td class="mono">44020–44021</td><td>SoftBank / Y!mobile / LINEMO</td></tr>
+            <tr><td class="mono">rakuten</td><td class="mono">44011</td><td>${tx(locale, '楽天モバイル', 'Rakuten Mobile')}</td></tr>
+            <tr><td class="mono">unknown</td><td class="mono">—</td><td>${tx(locale, '未選択・判定不能（iOS 等）', 'Unset / unavailable (e.g. iOS)')}</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="band">
+      <h2>${tx(locale, '6. 出力フィールド一覧 & GeoJSON 例', '6. Field Reference & Sample GeoJSON')}</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Field</th>
+              <th>Type</th>
+              <th>${tx(locale, '説明', 'Description')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td class="mono">id</td><td class="mono">string</td><td>oms:&lt;latIdx&gt;:&lt;lonIdx&gt;</td></tr>
+            <tr><td class="mono">latIdx / lonIdx</td><td class="mono">integer</td><td>round(lat * 10000) / round(lon * 10000)</td></tr>
+            <tr><td class="mono">carrier</td><td class="mono">string</td><td>${tx(locale, 'all または正規化キャリアコード', 'all or normalized carrier code')}</td></tr>
+            <tr><td class="mono">status</td><td class="mono">enum</td><td>good / weak / offline</td></tr>
+            <tr><td class="mono">confidence</td><td class="mono">enum</td><td>low (1–2) / medium (3–9) / high (10+)</td></tr>
+            <tr><td class="mono">sampleCount</td><td class="mono">integer</td><td>${tx(locale, 'セル内の集計サンプル数', 'Aggregated samples in cell')}</td></tr>
+            <tr><td class="mono">reachableRate</td><td class="mono">number</td><td>${tx(locale, '到達率 (0.0–1.0)', 'Reachability ratio (0.0–1.0)')}</td></tr>
+            <tr><td class="mono">avgDbm</td><td class="mono">number | null</td><td>${tx(locale, '平均受信強度 dBm（主に Android）', 'Mean received power in dBm (mainly Android)')}</td></tr>
+            <tr><td class="mono">avgLevel</td><td class="mono">number | null</td><td>${tx(locale, '平均アンテナレベル (0–4)', 'Mean signal bar level (0–4)')}</td></tr>
+            <tr><td class="mono">avgRttMs</td><td class="mono">number | null</td><td>${tx(locale, '平均 RTT 応答時間 (ms)', 'Mean round-trip latency (ms)')}</td></tr>
+            <tr><td class="mono">dominantRadio</td><td class="mono">enum</td><td>5g / lte / 3g / none / unknown</td></tr>
+            <tr><td class="mono">lastObservedDate</td><td class="mono">string</td><td>${tx(locale, '最終観測日 (YYYY-MM-DD UTC)', 'Last observed date (YYYY-MM-DD UTC)')}</td></tr>
+            <tr><td class="mono">sourceCount</td><td class="mono">integer</td><td>${tx(locale, '合算された有効提供元数', 'Number of active contributing sources')}</td></tr>
+            <tr><td class="mono">carrierBreakdown</td><td class="mono">array</td><td>${tx(locale, 'キャリア別内訳配列', 'Per-carrier breakdown array')}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="code-label">Sample Response · GET ${esc(baseUrl)}/api/v1/signal.geojson</div>
+      <pre><code>${esc(sampleJson)}</code></pre>
+    </section>
+
+    <section class="band">
+      <div class="cols-2">
+        <div>
+          <h2>${tx(locale, '7. 高負荷配信・キャッシュ設計', '7. Caching & High-Traffic Design')}</h2>
+          <p class="small">${tx(
+            locale,
+            '公開 API（GeoJSON / NDJSON / stats / contributors）はインメモリ LRU スナップショットキャッシュ、ETag（If-None-Match 時は 304 Not Modified）、gzip 事前圧縮、および Cache-Control（max-age=60, s-maxage=300, stale-while-revalidate=600）で配信しています。',
+            'Public read APIs serve from a bounded in-memory LRU snapshot cache with pre-compressed gzip buffers, ETag (304 Not Modified), and Cache-Control (max-age=60, s-maxage=300, stale-while-revalidate=600).',
+          )}</p>
+          <p class="small">${tx(
+            locale,
+            '書き込み時（Push / スポット報告 / ソース停止 / Pull 同期）にキャッシュ世代を即時更新し、整合性と高速応答を両立します。',
+            'Any write path (ingest, spot report, pause, or federation sync) immediately bumps the cache generation for fresh responses without overloading SQLite.',
+          )}</p>
+        </div>
+        <div>
+          <h2>${tx(locale, '8. 3 つの参加経路とソース分離', '8. Contribution Paths & Isolation')}</h2>
+          <ul class="plain-list" style="margin-top:0;">
+            <li><strong>Push Ingest</strong> — ${tx(locale, 'API キー制。生サンプルまたは事前集計匿名セル差分。', 'API key auth. Raw samples or pre-aggregated cell deltas.')}</li>
+            <li><strong>Spot Report</strong> — ${tx(locale, '開発不要の単発手動報告（レート制限・IP 非保存）。', 'No-code single-point field report (rate limited, no IP stored).')}</li>
+            <li><strong>Pull Federation</strong> — ${tx(locale, 'HTTPS 公開フィードを定期取得（SSRF 対策付き）。', 'Pull-sync external HTTPS CC0 feeds (SSRF-guarded).')}</li>
+          </ul>
+          <p class="small muted" style="margin-top:10px;">${tx(
+            locale,
+            '全データは source_id ごとに分離保存されるため、異常値やスパムが混入しても該当ソースのみ即座に停止できます。',
+            'Stored keyed by source_id so faulty or abusive feeds can be paused instantly without affecting others.',
+          )}</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="band">
+      <h2>${tx(locale, '9. 先行事例との位置づけ・補完関係', '9. Related Projects & Complementarity')}</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Project</th>
+              <th>${tx(locale, '対象', 'Focus')}</th>
+              <th>License</th>
+              <th>${tx(locale, 'OMS との関係', 'Relation to OMS')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>OpenStreetMap (OSM)</td>
+              <td>${tx(locale, '静的な登山道・地形', 'Static trails & maps')}</td>
+              <td class="mono">ODbL</td>
+              <td>${tx(locale, '道は OSM に任せ、OMS は電波レイヤーのみ重ねます。', 'Trails stay in OSM; OMS overlays signal only.')}</td>
+            </tr>
+            <tr>
+              <td>OpenCelliD / beaconDB</td>
+              <td>${tx(locale, '基地局・Wi-Fi 測位位置', 'Tower/Wi-Fi geolocation')}</td>
+              <td class="mono">CC BY-SA / PD</td>
+              <td>${tx(locale, '測位用基地局DB。OMS は登山道の到達率・圏外地点を扱います。', 'Maps tower locations; OMS tracks trail reachability & offline zones.')}</td>
+            </tr>
+            <tr>
+              <td>CellMapper / Opensignal / nPerf</td>
+              <td>${tx(locale, '電波強度・速度マップ', 'Signal & speed maps')}</td>
+              <td class="mono">Proprietary</td>
+              <td>${tx(locale, '商用・非公開基盤。OMS は Apache-2.0 + CC0-1.0 で完全開放。', 'Closed raw datasets; OMS is fully open.')}</td>
+            </tr>
+            <tr>
+              <td>Ookla Open Data</td>
+              <td>${tx(locale, '四半期速度タイル', 'Speed-test tiles')}</td>
+              <td class="mono">CC BY-NC-SA</td>
+              <td>${tx(locale, '非商用限定かつ測定成功地点のみ。OMS は商用可・圏外含む。', 'Non-commercial and excludes offline dead zones.')}</td>
+            </tr>
+            <tr>
+              <td>${tx(locale, '山の電波地図 (chizroid.info)', 'Yama no Denpa Chizu (JP)')}</td>
+              <td>${tx(locale, '登山者の実測電波共有', 'Community trail signal map')}</td>
+              <td class="mono">Community</td>
+              <td>${tx(locale, '日本の登山界の大先輩。OMS は CC0 API・iOS/Android SDK・双方向ハブで補完。', 'Valued pioneer; OMS adds CC0 API, iOS/Android SDK & two-way hub.')}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="small muted" style="margin-top:12px;">${tx(
+        locale,
+        '※ 将来（v0.2+）は、スマホ直接衛星通信（樹林帯遮蔽や上り帯域制約がある補完経路）に向けて radio 値へ satellite を追加できる拡張余地を設けています。',
+        'Future (v0.2+) revisions may add "satellite" to the radio enum to complement terrestrial coverage observations.',
+      )}</p>
+      <div class="note-line">${esc(locale === 'en' ? OMS_DISCLAIMER_EN : OMS_DISCLAIMER_JA)}</div>
+    </section>
+  `;
+
+  return layoutShell({
+    locale,
+    title: 'OMS v0.1 Technical Specification — Open Mountain Network',
+    active: 'signal',
     githubRepoUrl,
     body,
   });

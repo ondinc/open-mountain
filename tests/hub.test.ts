@@ -210,10 +210,52 @@ test('SSRF protection blocks private/non-https federation feeds and HTML pages r
   await assert.rejects(() => assertSafeFederationUrl('https://localhost/feed.ndjson'));
 
   const { app } = makeTestEnv();
-  for (const route of ['/', '/signal', '/beacon', '/updates', '/?lang=en', '/signal?lang=en', '/beacon?lang=en', '/updates?lang=en']) {
+  for (const route of [
+    '/',
+    '/signal',
+    '/signal/spec',
+    '/beacon',
+    '/updates',
+    '/?lang=en',
+    '/signal?lang=en',
+    '/signal/spec?lang=en',
+    '/beacon?lang=en',
+    '/updates?lang=en',
+  ]) {
     const res = await app.request(route);
     assert.equal(res.status, 200, `Expected 200 for ${route}`);
   }
+
+  // Verify snapshot cache, ETag 304, gzip, and invalidation on write
+  const miss = await app.request('/api/v1/signal.geojson', {
+    headers: { 'Accept-Encoding': 'gzip' },
+  });
+  assert.equal(miss.status, 200);
+  assert.equal(miss.headers.get('x-oms-cache'), 'MISS');
+  assert.equal(miss.headers.get('content-encoding'), 'gzip');
+  const etag1 = miss.headers.get('etag');
+  assert.ok(etag1);
+
+  const hit = await app.request('/api/v1/signal.geojson', {
+    headers: { 'Accept-Encoding': 'gzip' },
+  });
+  assert.equal(hit.status, 200);
+  assert.equal(hit.headers.get('x-oms-cache'), 'HIT');
+
+  const notMod = await app.request('/api/v1/signal.geojson', {
+    headers: { 'If-None-Match': etag1! },
+  });
+  assert.equal(notMod.status, 304);
+
+  // Writing a spot report invalidates cache and changes ETag
+  await app.request('/api/v1/signal/spot-report', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.9' },
+    body: JSON.stringify({ lat: 35.0221, lon: 135.7964, carrier: 'docomo', status: 'good' }),
+  });
+  const afterWrite = await app.request('/api/v1/signal.geojson');
+  assert.equal(afterWrite.headers.get('x-oms-cache'), 'MISS');
+  assert.notEqual(afterWrite.headers.get('etag'), etag1);
 
   const rssRes = await app.request('/feed.xml');
   assert.equal(rssRes.status, 200);

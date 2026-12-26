@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
+import { SnapshotCache, clientAcceptsGzip, etagMatches } from './cache.js';
 import {
   OMS_LICENSE,
   OMS_SPEC_VERSION,
@@ -25,6 +26,7 @@ import {
   renderBeaconPage,
   renderHomePage,
   renderSignalHubPage,
+  renderSignalSpecPage,
   renderUpdatesPage,
   type Locale,
 } from './views.js';
@@ -113,6 +115,52 @@ export function createApp(config: AppConfig): Hono {
 
   const checkSpotLimit = createMemoryRateLimiter(config.spotRateLimitPerMin ?? 10, 60_000);
   const checkApplyLimit = createMemoryRateLimiter(config.applyRateLimitPerMin ?? 5, 60_000);
+  const responseCache = new SnapshotCache({ maxEntries: 128, ttlMs: 60_000 });
+
+  function sendCached(
+    reqHeaders: Headers,
+    cacheKey: string,
+    contentType: string,
+    buildBody: () => string,
+    options?: { cacheControl?: string; contentDisposition?: string },
+  ): Response {
+    const cacheControl =
+      options?.cacheControl ?? 'public, max-age=60, s-maxage=300, stale-while-revalidate=600';
+    let entry = responseCache.get(cacheKey);
+    const hit = entry !== null;
+    if (!entry) {
+      entry = responseCache.set(cacheKey, buildBody(), contentType);
+    }
+
+    const baseHeaders: Record<string, string> = {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, If-None-Match',
+      'Access-Control-Expose-Headers': 'ETag, X-OMS-Spec-Version, X-OMS-License, X-OMS-Cache',
+      'X-OMS-Spec-Version': OMS_SPEC_VERSION,
+      'X-OMS-License': OMS_LICENSE,
+      'X-OMS-Cache': hit ? 'HIT' : 'MISS',
+      'Cache-Control': cacheControl,
+      ETag: entry.etag,
+      Vary: 'Accept-Encoding',
+    };
+    if (options?.contentDisposition) {
+      baseHeaders['Content-Disposition'] = options.contentDisposition;
+    }
+
+    if (etagMatches(reqHeaders, entry.etag)) {
+      return new Response(null, { status: 304, headers: baseHeaders });
+    }
+
+    if (clientAcceptsGzip(reqHeaders)) {
+      baseHeaders['Content-Type'] = entry.contentType;
+      baseHeaders['Content-Encoding'] = 'gzip';
+      return new Response(new Uint8Array(entry.gzip), { status: 200, headers: baseHeaders });
+    }
+
+    baseHeaders['Content-Type'] = entry.contentType;
+    return new Response(new Uint8Array(entry.body), { status: 200, headers: baseHeaders });
+  }
 
   const app = new Hono();
 
@@ -140,6 +188,12 @@ export function createApp(config: AppConfig): Hono {
     const stats = getHubStats(db);
     const contributors = listContributors(db);
     return c.html(renderSignalHubPage({ locale, baseUrl, githubRepoUrl, stats, contributors }));
+  });
+
+  app.get('/signal/spec', (c) => {
+    const locale = resolveLocale(c.req.query('lang'));
+    const baseUrl = resolveBaseUrl(c.req.url, c.req.raw.headers, config.publicBaseUrl);
+    return c.html(renderSignalSpecPage({ locale, baseUrl, githubRepoUrl }));
   });
 
   app.get('/beacon', (c) => {
@@ -180,54 +234,70 @@ export function createApp(config: AppConfig): Hono {
   });
 
   app.get('/api/v1/signal.geojson', (c) => {
-    applyOpenDataHeaders(c);
-    c.header('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
-    if (c.req.query('download') === '1') {
-      c.header('Content-Disposition', 'attachment; filename="open-mountain-signal.geojson"');
-    }
-    const geojson = queryAggregatedGeoJson(db, {
-      carrier: c.req.query('carrier'),
-      bbox: c.req.query('bbox'),
-      minSamples: Number(c.req.query('minSamples') ?? 1),
-      source: c.req.query('source'),
-      limit: Number(c.req.query('limit') ?? 10000),
-    });
-    c.header('Content-Type', 'application/geo+json; charset=utf-8');
-    return c.body(JSON.stringify(geojson));
+    const carrier = c.req.query('carrier') ?? 'all';
+    const bbox = c.req.query('bbox') ?? '';
+    const minSamples = Number(c.req.query('minSamples') ?? 1);
+    const source = c.req.query('source') ?? '';
+    const limit = Number(c.req.query('limit') ?? 10000);
+    const key = `geojson:${carrier}:${bbox}:${minSamples}:${source}:${limit}`;
+    return sendCached(
+      c.req.raw.headers,
+      key,
+      'application/geo+json; charset=utf-8',
+      () => JSON.stringify(queryAggregatedGeoJson(db, { carrier, bbox, minSamples, source, limit })),
+      {
+        contentDisposition:
+          c.req.query('download') === '1'
+            ? 'attachment; filename="open-mountain-signal.geojson"'
+            : undefined,
+      },
+    );
   });
 
   app.get('/api/v1/signal.ndjson', (c) => {
-    applyOpenDataHeaders(c);
-    c.header('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
-    if (c.req.query('download') === '1') {
-      c.header('Content-Disposition', 'attachment; filename="open-mountain-signal.ndjson"');
-    }
-    const body = queryAggregatedNdjson(db, {
-      carrier: c.req.query('carrier'),
-      bbox: c.req.query('bbox'),
-      minSamples: Number(c.req.query('minSamples') ?? 1),
-      source: c.req.query('source'),
-      limit: Number(c.req.query('limit') ?? 10000),
-    });
-    c.header('Content-Type', 'application/x-ndjson; charset=utf-8');
-    return c.body(body ? `${body}\n` : '');
+    const carrier = c.req.query('carrier') ?? 'all';
+    const bbox = c.req.query('bbox') ?? '';
+    const minSamples = Number(c.req.query('minSamples') ?? 1);
+    const source = c.req.query('source') ?? '';
+    const limit = Number(c.req.query('limit') ?? 10000);
+    const key = `ndjson:${carrier}:${bbox}:${minSamples}:${source}:${limit}`;
+    return sendCached(
+      c.req.raw.headers,
+      key,
+      'application/x-ndjson; charset=utf-8',
+      () => {
+        const body = queryAggregatedNdjson(db, { carrier, bbox, minSamples, source, limit });
+        return body ? `${body}\n` : '';
+      },
+      {
+        contentDisposition:
+          c.req.query('download') === '1'
+            ? 'attachment; filename="open-mountain-signal.ndjson"'
+            : undefined,
+      },
+    );
   });
 
-  app.get('/api/v1/stats', (c) => {
-    applyOpenDataHeaders(c);
-    c.header('Cache-Control', 'public, max-age=30, s-maxage=120');
-    return c.json(getHubStats(db));
-  });
+  app.get('/api/v1/stats', (c) =>
+    sendCached(c.req.raw.headers, 'stats', 'application/json; charset=utf-8', () => JSON.stringify(getHubStats(db)), {
+      cacheControl: 'public, max-age=30, s-maxage=120, stale-while-revalidate=300',
+    }),
+  );
 
-  app.get('/api/v1/contributors', (c) => {
-    applyOpenDataHeaders(c);
-    c.header('Cache-Control', 'public, max-age=30, s-maxage=120');
-    return c.json({
-      specVersion: OMS_SPEC_VERSION,
-      license: OMS_LICENSE,
-      contributors: listContributors(db),
-    });
-  });
+  app.get('/api/v1/contributors', (c) =>
+    sendCached(
+      c.req.raw.headers,
+      'contributors',
+      'application/json; charset=utf-8',
+      () =>
+        JSON.stringify({
+          specVersion: OMS_SPEC_VERSION,
+          license: OMS_LICENSE,
+          contributors: listContributors(db),
+        }),
+      { cacheControl: 'public, max-age=30, s-maxage=120, stale-while-revalidate=300' },
+    ),
+  );
 
   app.options('/api/v1/updates', (c) => {
     applyOpenDataHeaders(c);
@@ -291,6 +361,8 @@ export function createApp(config: AppConfig): Hono {
       return c.json({ error: 'No valid samples or cells provided' }, 400);
     }
 
+    responseCache.invalidateAll();
+
     return c.json({
       ok: true,
       sourceId: matched.id,
@@ -340,6 +412,7 @@ export function createApp(config: AppConfig): Hono {
       { trimRadiusM: 0, maxPerCell: 1 },
     );
     const updatedCells = upsertCellDeltas(db, 'community-spot', deltas);
+    responseCache.invalidateAll();
 
     return c.json({
       ok: true,
@@ -480,6 +553,7 @@ export function createApp(config: AppConfig): Hono {
     }
     const res = db.prepare('UPDATE sources SET status = ? WHERE id = ?').run(body.status, id);
     if (Number(res.changes) === 0) return c.json({ error: 'Source not found' }, 404);
+    responseCache.invalidateAll();
     return c.json({ ok: true, id, status: body.status });
   });
 
@@ -500,6 +574,7 @@ export function createApp(config: AppConfig): Hono {
     try {
       await assertSafeFederationUrl(body.feedUrl);
       const result = await syncFederationFeed(db, sourceId, body.feedUrl, config.fetchImpl);
+      responseCache.invalidateAll();
       return c.json({ ok: true, sourceId, ...result });
     } catch (err) {
       return c.json(
