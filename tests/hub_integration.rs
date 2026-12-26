@@ -651,10 +651,11 @@ async fn test_spot_rate_limit_apply_cache_etag_and_headings() {
     assert_eq!(after.headers().get("x-oms-cache").unwrap(), "MISS");
     assert_ne!(after.headers().get(header::ETAG).unwrap().to_str().unwrap(), etag1);
 
-    // RSS & updates
-    let rss = String::from_utf8(
+    // RSS & updates (English default, Japanese via ?lang=ja)
+    let rss_en = String::from_utf8(
         body_bytes(
-            app.oneshot(Request::builder().uri("/feed.xml").body(Body::empty()).unwrap())
+            app.clone()
+                .oneshot(Request::builder().uri("/feed.xml").body(Body::empty()).unwrap())
                 .await
                 .unwrap(),
         )
@@ -662,7 +663,31 @@ async fn test_spot_rate_limit_apply_cache_etag_and_headings() {
         .to_vec(),
     )
     .unwrap();
-    assert!(rss.contains("<rss version=\"2.0\""));
+    assert!(rss_en.contains("<rss version=\"2.0\""));
+    assert!(rss_en.contains("<language>en</language>"));
+    assert!(rss_en.contains("/updates?lang=en</link>"));
+    assert!(rss_en.contains("Released Developer Kit"));
+
+    let rss_ja = String::from_utf8(
+        body_bytes(
+            app.oneshot(
+                Request::builder()
+                    .uri("/feed.xml?lang=ja")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+        )
+        .await
+        .to_vec(),
+    )
+    .unwrap();
+    assert!(rss_ja.contains("<rss version=\"2.0\""));
+    assert!(rss_ja.contains("<language>ja</language>"));
+    assert!(rss_ja.contains("/updates</link>"));
+    assert!(rss_ja.contains("/feed.xml?lang=ja"));
+    assert!(rss_ja.contains("開発者向け導入キット"));
 }
 
 #[tokio::test]

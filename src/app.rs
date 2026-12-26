@@ -538,9 +538,18 @@ async fn omb_test_vectors_json() -> Response {
     res
 }
 
-async fn feed_xml(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn feed_xml(
+    State(state): State<AppState>,
+    Query(q): Query<LangQuery>,
+    headers: HeaderMap,
+) -> Response {
     let base_url = resolve_base_url(&headers, &state);
-    let mut res = Response::new(Body::from(render_updates_rss(&base_url)));
+    let is_ja = q
+        .lang
+        .as_deref()
+        .map(|s| s.eq_ignore_ascii_case("ja"))
+        .unwrap_or(false);
+    let mut res = Response::new(Body::from(render_updates_rss(&base_url, is_ja)));
     res.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/rss+xml; charset=utf-8"),

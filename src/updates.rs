@@ -119,29 +119,59 @@ fn esc_xml(s: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-pub fn render_updates_rss(base_url: &str) -> String {
+pub fn render_updates_rss(base_url: &str, is_ja: bool) -> String {
     let clean_base = base_url.trim_end_matches('/');
     let mut items_xml = String::new();
     for item in UPDATES {
         let link = match item.href {
             Some(href) if href.starts_with("http") => href.to_string(),
+            Some(href) if !is_ja => {
+                let (path, frag) = match href.split_once('#') {
+                    Some((p, f)) => (p, format!("#{f}")),
+                    None => (href, String::new()),
+                };
+                let sep = if path.contains('?') { '&' } else { '?' };
+                format!("{clean_base}{path}{sep}lang=en{frag}")
+            }
             Some(href) => format!("{clean_base}{href}"),
+            None if !is_ja => format!("{clean_base}/updates?lang=en#{}", item.id),
             None => format!("{clean_base}/updates#{}", item.id),
+        };
+        let (title, summary) = if is_ja {
+            (item.title_ja, item.summary_ja)
+        } else {
+            (item.title_en, item.summary_en)
         };
         let pub_date = DateTime::parse_from_rfc3339(&format!("{}T00:00:00Z", item.date))
             .map(|dt| dt.to_rfc2822())
             .unwrap_or_else(|_| item.date.to_string());
         items_xml.push_str(&format!(
             "    <item>\n      <title>{}</title>\n      <link>{}</link>\n      <guid isPermaLink=\"false\">{}</guid>\n      <pubDate>{}</pubDate>\n      <description>{}</description>\n    </item>\n",
-            esc_xml(&format!("[{}] {}", item.tag, item.title_ja)),
+            esc_xml(&format!("[{}] {}", item.tag, title)),
             esc_xml(&link),
             esc_xml(item.id),
             esc_xml(&pub_date),
-            esc_xml(item.summary_ja),
+            esc_xml(summary),
         ));
     }
 
+    let (lang, channel_link, self_link, channel_desc) = if is_ja {
+        (
+            "ja",
+            format!("{clean_base}/updates"),
+            format!("{clean_base}/feed.xml?lang=ja"),
+            "Open Mountain Network (OMS・OMB) の更新情報と告知。",
+        )
+    } else {
+        (
+            "en",
+            format!("{clean_base}/updates?lang=en"),
+            format!("{clean_base}/feed.xml"),
+            "Changelog and announcements for Open Mountain Network (OMS &amp; OMB).",
+        )
+    };
+
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\">\n  <channel>\n    <title>Open Mountain Network Updates</title>\n    <link>{clean_base}/updates</link>\n    <description>Changelog and announcements for Open Mountain Network (OMS &amp; OMB).</description>\n    <language>ja</language>\n    <atom:link href=\"{clean_base}/feed.xml\" rel=\"self\" type=\"application/rss+xml\" />\n{items_xml}  </channel>\n</rss>\n"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\">\n  <channel>\n    <title>Open Mountain Network Updates</title>\n    <link>{channel_link}</link>\n    <description>{channel_desc}</description>\n    <language>{lang}</language>\n    <atom:link href=\"{self_link}\" rel=\"self\" type=\"application/rss+xml\" />\n{items_xml}  </channel>\n</rss>\n"
     )
 }

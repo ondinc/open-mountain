@@ -115,7 +115,8 @@ fn layout_shell(
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{title}</title>
   <meta name="description" content="{desc}" />
-  <link rel="alternate" type="application/rss+xml" title="Open Mountain Network Updates" href="/feed.xml" />
+  <link rel="alternate" type="application/rss+xml" title="Open Mountain Network Updates (English)" href="/feed.xml" />
+  <link rel="alternate" type="application/rss+xml" title="Open Mountain Network Updates (日本語)" href="/feed.xml?lang=ja" />
   <script>{THEME_INIT_SCRIPT}</script>
   {extra_head}
   <style>{SHARED_CSS}</style>
@@ -290,7 +291,7 @@ pub fn render_home_page(locale: Locale, github_repo_url: &str, stats: &HubStats)
       <div class="updates-head">
         <h2 style="margin:0;">{upd_h}</h2>
         <div class="updates-links">
-          <a href="/feed.xml" class="mono muted" style="font-size:11.5px; text-decoration:none;">RSS ↗</a>
+          <a href="{rss_href}" class="mono muted" style="font-size:11.5px; text-decoration:none;">RSS ↗</a>
           <a href="/updates{q}">{upd_all}</a>
         </div>
       </div>
@@ -306,6 +307,7 @@ pub fn render_home_page(locale: Locale, github_repo_url: &str, stats: &HubStats)
         btn_beacon = tx(locale, "すれ違い通信 (OMB)", "Beacon Hub (OMB)"),
         btn_dev = tx(locale, "開発者向け", "Developers"),
         btn_src = tx(locale, "ソースコード", "Source code"),
+        rss_href = tx(locale, "/feed.xml?lang=ja", "/feed.xml"),
         gh = esc(github_repo_url),
         cells = fmt_num(stats.total_cells),
         samples = fmt_num(stats.total_samples),
@@ -1200,7 +1202,7 @@ pub fn render_updates_page(locale: Locale, github_repo_url: &str) -> String {
       <h1>{h1}</h1>
       <p class="lead">{lead}</p>
       <div class="actions">
-        <a class="btn" href="/feed.xml">RSS Feed</a>
+        <a class="btn" href="{rss_href}">RSS Feed</a>
         <a class="btn" href="/api/v1/updates">JSON API</a>
         <a class="text-link" href="{gh}/commits/main" target="_blank" rel="noopener noreferrer">{gh_hist} ↗</a>
       </div>
@@ -1210,6 +1212,7 @@ pub fn render_updates_page(locale: Locale, github_repo_url: &str) -> String {
     </section>"#,
         count = UPDATES.len(),
         h1 = tx(locale, "更新情報", "Updates & Changelog"),
+        rss_href = tx(locale, "/feed.xml?lang=ja", "/feed.xml"),
         lead = tx(locale, "Open Mountain Network ハブ、OMS 仕様・API、計測 SDK、OMB 規格の更新履歴です。", "Release notes and announcements for the Open Mountain Network hub, OMS specifications, Expo SDK, and OMB."),
         gh = esc(github_repo_url),
         gh_hist = tx(locale, "GitHub コミット履歴", "Commit history"),
