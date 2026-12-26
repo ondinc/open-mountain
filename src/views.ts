@@ -201,11 +201,11 @@ main { padding: 56px 0 88px; }
 
 h1 {
   margin: 0 0 18px;
-  font-size: clamp(30px, 4.4vw, 46px);
-  line-height: 1.16;
+  font-size: clamp(28px, 3.8vw, 40px);
+  line-height: 1.2;
   letter-spacing: -0.03em;
   font-weight: 700;
-  max-width: 820px;
+  max-width: 100%;
 }
 h2 {
   margin: 0 0 14px;
