@@ -61,3 +61,18 @@ Partners unwilling to push to an external endpoint may host their own public `CC
 3. Max 3 samples per cell per batch.
 4. Public dates coarsened to UTC `YYYY-MM-DD` (`lastObservedDate`).
 5. Disclaimer: real-world measurements are for reference only and never guarantee connectivity or safety.
+
+## 8. Related Projects & Complementarity
+
+OMS intentionally focuses on a clear gap — **trail-resolution (`0.0001°`) cellular reachability including confirmed offline dead zones, published under `CC0-1.0` via a neutral two-way OSS hub** — and complements existing initiatives:
+
+| Project / Category | Focus | License / Model | How OMS Complements It |
+| --- | --- | --- | --- |
+| **OpenStreetMap (OSM)** | Static trail, road, and terrain geometry | `ODbL` | OMS never duplicates trail geometry; it layers live signal measurements on top of OSM. |
+| **OpenCelliD / beaconDB** | Cell tower & Wi-Fi locations for geolocation | `CC BY-SA 4.0` / Public Domain | Geolocation databases map where towers exist; OMS measures real reachability and confirmed `offline` zones on mountain trails. |
+| **CellMapper / Opensignal / nPerf** | Signal strength, band, and speed maps | Proprietary / Commercial | Raw bulk datasets and backend hubs are closed; OMS is fully open (`Apache-2.0` + `CC0-1.0`). |
+| **Ookla Open Data** | Quarterly speed-test tiles | `CC BY-NC-SA 4.0` | Non-commercial license and active speed-test bias exclude offline dead zones and commercial safety apps. |
+| **Regional Hiking Signal Maps** (e.g. Chizroid *Yama no Denpa Chizu* in Japan) | Community-logged hiking reception maps | Community web view / app ecosystem | Important pioneers in trail signal sharing; OMS adds an open `CC0-1.0` API, iOS/Android SDK, and multi-app two-way hub. |
+
+### Future Extensibility (`v0.2+`)
+Direct-to-cell satellite services complement terrestrial networks in open sky but remain limited by heavy forest canopy, deep valleys, and upload bandwidth. Future OMS revisions may add `satellite` as a `radio` value alongside `5g`, `lte`, `3g`, and `none`.
