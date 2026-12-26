@@ -32,264 +32,561 @@ function tx(locale: Locale, ja: string, en: string): string {
 
 const SHARED_CSS = `
 :root {
-  --bg: #f6f6f2;
-  --surface: #ffffff;
-  --surface-subtle: #f0f1ec;
-  --border: #dfe2d8;
-  --text: #1c221d;
-  --muted: #58635a;
-  --accent: #1d7a42;
-  --accent-bg: #e7f4ec;
-  --warn-bg: #fff8e6;
-  --warn-border: #ead28d;
-  --warn-text: #735107;
-  --offline: #dc2626;
-  --weak: #d97706;
-  --good: #16a34a;
-  --shadow: 0 1px 3px rgba(15, 25, 18, 0.06);
+  --bg: #ffffff;
+  --surface: #fafafa;
+  --border: #e5e5e5;
+  --border-strong: #c8c8c8;
+  --text: #111111;
+  --text-secondary: #525252;
+  --muted: #737373;
+  --btn-bg: #111111;
+  --btn-fg: #ffffff;
+  --code-bg: #f6f6f6;
+  --code-fg: #171717;
+  --dot-live: #16a34a;
+  --dot-warn: #d97706;
+  --dot-off: #dc2626;
 }
 html[data-theme="dark"] {
-  --bg: #111412;
-  --surface: #181c19;
-  --surface-subtle: #202521;
-  --border: #2c332d;
-  --text: #edf1ee;
-  --muted: #9aa69c;
-  --accent: #4ade80;
-  --accent-bg: rgba(74, 222, 128, 0.14);
-  --warn-bg: rgba(245, 179, 35, 0.12);
-  --warn-border: rgba(245, 179, 35, 0.34);
-  --warn-text: #fcd34d;
-  --shadow: none;
+  --bg: #0c0c0c;
+  --surface: #141414;
+  --border: #242424;
+  --border-strong: #3a3a3a;
+  --text: #f2f2f2;
+  --text-secondary: #a3a3a3;
+  --muted: #737373;
+  --btn-bg: #f2f2f2;
+  --btn-fg: #0c0c0c;
+  --code-bg: #141414;
+  --code-fg: #e5e5e5;
+  --dot-live: #22c55e;
+  --dot-warn: #f59e0b;
+  --dot-off: #ef4444;
 }
-* { box-sizing: border-box; }
+*, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif;
   background: var(--bg);
   color: var(--text);
-  line-height: 1.6;
+  font-size: 15px;
+  line-height: 1.65;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
-.wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+a {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+}
+a:hover { text-decoration-color: var(--text); }
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+.wrap {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+@media (max-width: 640px) {
+  .wrap { padding: 0 18px; }
+}
+
+/* Header */
 header {
-  position: sticky;
-  top: 0;
-  z-index: 40;
-  background: var(--surface);
   border-bottom: 1px solid var(--border);
+  background: var(--bg);
 }
 .nav {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 24px;
   min-height: 60px;
   flex-wrap: wrap;
-  padding: 8px 0;
 }
 .brand {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 10px;
   color: var(--text);
-  font-weight: 800;
-  font-size: 16px;
-  letter-spacing: -0.02em;
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: -0.01em;
   text-decoration: none;
+  white-space: nowrap;
 }
 .brand:hover { text-decoration: none; }
 .nav-links {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 22px;
   flex-wrap: wrap;
 }
-.nav-links a, .nav-btn {
+.nav-links a {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
+  height: 60px;
+  font-size: 13.5px;
+  font-weight: 500;
   color: var(--muted);
-  border: 1px solid transparent;
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  white-space: nowrap;
+  transition: color 120ms ease;
+}
+.nav-links a:hover { color: var(--text); }
+.nav-links a.active {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--text);
+}
+.nav-utils {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.nav-util {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
   background: transparent;
+  border: 0;
+  padding: 4px 0;
   cursor: pointer;
   text-decoration: none;
+  height: auto !important;
+  margin: 0 !important;
+  border-bottom: 0 !important;
 }
-.nav-links a:hover, .nav-btn:hover { background: var(--surface-subtle); color: var(--text); text-decoration: none; }
-.nav-links a.active { background: var(--accent-bg); color: var(--accent); }
-.nav-btn { border-color: var(--border); color: var(--text); }
-main { padding: 28px 0 64px; }
-.hero {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 18px;
-  padding: 32px 28px;
-  box-shadow: var(--shadow);
+.nav-util:hover { color: var(--text); }
+@media (max-width: 720px) {
+  .nav { padding: 12px 0; gap: 10px; min-height: auto; }
+  .nav-links { gap: 16px; width: 100%; border-top: 1px solid var(--border); padding-top: 8px; }
+  .nav-links a { height: 34px; margin-bottom: 0; }
 }
-.eyebrow {
+
+/* Main & Editorial Rhythm */
+main { padding: 56px 0 88px; }
+@media (max-width: 640px) { main { padding: 36px 0 64px; } }
+
+.meta-line {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.status-dot {
   display: inline-block;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 700;
-  background: var(--accent-bg);
-  color: var(--accent);
-  margin-bottom: 12px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  vertical-align: middle;
+  margin-right: 6px;
+  flex-shrink: 0;
 }
-h1 { margin: 0 0 10px; font-size: clamp(26px, 4vw, 38px); line-height: 1.2; letter-spacing: -0.02em; }
-h2 { margin: 0 0 10px; font-size: 20px; letter-spacing: -0.015em; }
-h3 { margin: 0 0 8px; font-size: 15px; }
-p { margin: 0 0 12px; }
-.lead { font-size: 16px; color: var(--muted); max-width: 720px; }
-.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.status-dot.live { background: var(--dot-live); }
+.status-dot.warn { background: var(--dot-warn); }
+.status-dot.off { background: var(--dot-off); }
+.status-dot.neutral { background: var(--muted); }
+
+h1 {
+  margin: 0 0 18px;
+  font-size: clamp(30px, 4.4vw, 46px);
+  line-height: 1.16;
+  letter-spacing: -0.03em;
+  font-weight: 700;
+  max-width: 820px;
+}
+h2 {
+  margin: 0 0 14px;
+  font-size: 19px;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  font-weight: 650;
+}
+h3 {
+  margin: 0 0 8px;
+  font-size: 15.5px;
+  line-height: 1.35;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+p { margin: 0 0 12px; color: var(--text-secondary); }
+p:last-child { margin-bottom: 0; }
+.lead {
+  font-size: 16.5px;
+  line-height: 1.72;
+  color: var(--text-secondary);
+  max-width: 680px;
+  margin: 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 28px;
+}
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   padding: 9px 16px;
-  border-radius: 10px;
-  font-size: 14px;
-  font-weight: 700;
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border-radius: 3px;
+  font-size: 13.5px;
+  font-weight: 600;
+  border: 1px solid var(--border-strong);
+  background: transparent;
   color: var(--text);
   cursor: pointer;
   text-decoration: none;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
-.btn:hover { background: var(--surface-subtle); text-decoration: none; }
-.btn-primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
-html[data-theme="dark"] .btn-primary { color: #071b0e; }
-.btn-primary:hover { opacity: 0.92; background: var(--accent); }
-.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 18px; }
-.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 18px; }
-.stats-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
-@media (max-width: 800px) {
-  .grid-3, .grid-2, .stats-row { grid-template-columns: 1fr; }
-  .hero { padding: 22px 18px; }
+.btn:hover { background: var(--surface); border-color: var(--text); text-decoration: none; }
+.btn-primary {
+  background: var(--btn-bg);
+  border-color: var(--btn-bg);
+  color: var(--btn-fg);
 }
-.card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  padding: 20px;
-  box-shadow: var(--shadow);
+.btn-primary:hover { opacity: 0.86; background: var(--btn-bg); border-color: var(--btn-bg); }
+.text-link {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text);
+  text-decoration: none;
+  padding: 8px 4px;
 }
-.stat-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 16px;
+.text-link:hover { text-decoration: underline; }
+
+/* Hairline Sections */
+.band {
+  margin-top: 56px;
+  padding-top: 40px;
+  border-top: 1px solid var(--border);
 }
-.stat-label { font-size: 12px; color: var(--muted); font-weight: 600; }
-.stat-val { font-size: 26px; font-weight: 800; margin-top: 4px; letter-spacing: -0.02em; }
-.badge {
-  display: inline-block;
+.band-tight {
+  margin-top: 40px;
+  padding-top: 28px;
+  border-top: 1px solid var(--border);
+}
+
+/* Ledger Stats */
+.ledger {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  margin-top: 48px;
+}
+.ledger-item {
+  padding: 20px 20px 20px 0;
+}
+.ledger-item + .ledger-item {
+  padding-left: 24px;
+  border-left: 1px solid var(--border);
+}
+.ledger-label {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11px;
-  font-weight: 700;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--surface-subtle);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
   color: var(--muted);
 }
-.badge-ok { background: var(--accent-bg); color: var(--accent); }
-.badge-warn { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-border); }
-.notice {
-  background: var(--warn-bg);
-  border: 1px solid var(--warn-border);
-  color: var(--warn-text);
-  border-radius: 14px;
-  padding: 14px 16px;
+.ledger-val {
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  margin-top: 6px;
+  line-height: 1.1;
+}
+@media (max-width: 720px) {
+  .ledger { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ledger-item { padding: 16px 12px 16px 0; }
+  .ledger-item + .ledger-item { padding-left: 0; border-left: 0; }
+  .ledger-item:nth-child(even) { padding-left: 16px; border-left: 1px solid var(--border); }
+  .ledger-item:nth-child(n+3) { border-top: 1px solid var(--border); }
+}
+
+/* Columns (flat, hairline-separated — NO boxes) */
+.cols-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+}
+.col-item {
+  padding: 0 28px 0 0;
+}
+.col-item + .col-item {
+  padding-left: 28px;
+  border-left: 1px solid var(--border);
+}
+.col-index {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.col-status {
+  display: inline-flex;
+  align-items: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.col-foot { margin-top: 16px; font-size: 13.5px; }
+
+.cols-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 48px;
+}
+@media (max-width: 800px) {
+  .cols-3 { grid-template-columns: 1fr; gap: 28px; }
+  .col-item { padding: 0; }
+  .col-item + .col-item { padding: 28px 0 0; border-left: 0; border-top: 1px solid var(--border); }
+  .cols-2 { grid-template-columns: 1fr; gap: 32px; }
+}
+
+/* Understated Callout */
+.note-line {
+  border-left: 2px solid var(--border-strong);
+  padding: 4px 0 4px 16px;
   font-size: 13.5px;
+  color: var(--text-secondary);
+  margin-top: 24px;
+  max-width: 780px;
+}
+.note-line.warn {
+  border-left-color: var(--dot-warn);
+  color: var(--text);
+}
+
+/* Map Toolbar & Frame */
+.map-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.map-meta {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 14px;
+}
+.chip {
+  padding: 8px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+.chip:hover { color: var(--text); }
+.chip.active {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--text);
+}
+#oms-map {
+  width: 100%;
+  height: 480px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--surface);
+}
+@media (max-width: 640px) { #oms-map { height: 360px; } }
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 10px;
+}
+.legend-group { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+
+/* Tables */
+.table-wrap { overflow-x: auto; margin-top: 12px; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th, td {
+  text-align: left;
+  padding: 12px 12px 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+th:last-child, td:last-child { padding-right: 0; }
+th {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 500;
+  border-bottom-color: var(--border-strong);
+}
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.kind-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+/* Forms */
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
   margin-top: 16px;
 }
-.section { margin-top: 22px; }
-.table-wrap { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
-th { font-size: 12px; color: var(--muted); font-weight: 700; }
-.num { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { .form-grid { grid-template-columns: 1fr; } }
+.field { margin-top: 12px; }
+label {
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+input, select, textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  font-family: inherit;
+  transition: border-color 120ms ease;
+}
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  border-color: var(--text);
+}
+textarea { min-height: 78px; resize: vertical; }
+.msg { font-size: 13px; margin-top: 10px; min-height: 18px; }
+.msg-ok { color: var(--dot-live); font-weight: 600; }
+.msg-err { color: var(--dot-off); font-weight: 600; }
+
+/* Code Blocks */
+.code-label {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 20px 0 6px;
+}
 pre {
-  background: #141916;
-  color: #e4ede6;
-  border-radius: 12px;
+  background: var(--code-bg);
+  color: var(--code-fg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
   padding: 14px 16px;
   overflow-x: auto;
   font-size: 12.5px;
-  line-height: 1.5;
-  margin: 10px 0 0;
+  line-height: 1.55;
+  margin: 0;
 }
 code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.92em;
 }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.chip {
-  padding: 5px 11px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 12.5px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.chip.active { background: var(--accent); border-color: var(--accent); color: #ffffff; }
-html[data-theme="dark"] .chip.active { color: #071b0e; }
-#oms-map {
-  width: 100%;
-  height: 440px;
-  border-radius: 14px;
-  border: 1px solid var(--border);
-  overflow: hidden;
-  background: var(--surface-subtle);
-}
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-@media (max-width: 640px) { .form-grid { grid-template-columns: 1fr; } }
-label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
-input, select, textarea {
-  width: 100%;
-  padding: 9px 11px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  font-size: 14px;
-  font-family: inherit;
-}
-textarea { min-height: 76px; resize: vertical; }
-.msg { font-size: 13px; margin-top: 8px; min-height: 18px; }
-.msg-ok { color: var(--accent); font-weight: 600; }
-.msg-err { color: var(--offline); font-weight: 600; }
+.small { font-size: 13px; }
 .muted { color: var(--muted); }
-.small { font-size: 12.5px; }
-.legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); margin-top: 8px; align-items: center; }
-.dot { display: inline-block; width: 10px; height: 10px; border-radius: 999px; margin-right: 4px; vertical-align: middle; }
+ul.plain-list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+ul.plain-list li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+ul.plain-list li:last-child { border-bottom: 0; }
+
+/* Footer */
 footer {
   border-top: 1px solid var(--border);
-  padding: 24px 0 36px;
+  padding: 28px 0 40px;
   font-size: 12.5px;
   color: var(--muted);
 }
-.footer-row { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.footer-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.footer-strong { color: var(--text); font-weight: 600; }
+
+/* MapLibre neutral dark overrides */
 .maplibregl-popup-content {
   background: #ffffff;
-  color: #1c221d;
-  border-radius: 10px;
+  color: #111111;
+  border: 1px solid #e5e5e5;
+  border-radius: 3px;
   padding: 10px 12px;
   font-size: 12px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
 }
 html[data-theme="dark"] .maplibregl-popup-content {
-  background: #181c19;
-  color: #edf1ee;
-  border: 1px solid #2c332d;
+  background: #141414;
+  color: #f2f2f2;
+  border-color: #2c2c2c;
 }
+html[data-theme="dark"] .maplibregl-popup-tip { border-top-color: #141414 !important; }
+html[data-theme="dark"] .maplibregl-ctrl-group {
+  background: rgba(20, 20, 20, 0.94) !important;
+  border: 1px solid #2e2e2e !important;
+}
+html[data-theme="dark"] .maplibregl-ctrl-group button + button {
+  border-top-color: #2a2a2a !important;
+}
+html[data-theme="dark"] .maplibregl-ctrl-icon { filter: invert(1) brightness(1.1); }
+html[data-theme="dark"] .maplibregl-ctrl-attrib {
+  background: rgba(16, 16, 16, 0.84) !important;
+  color: #b3b3b3 !important;
+}
+html[data-theme="dark"] .maplibregl-ctrl-attrib a { color: #d4d4d4 !important; }
 `;
 
 const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('omn-theme');if(t==='dark'||t==='light'){document.documentElement.dataset.theme=t;}else{document.documentElement.dataset.theme='light';}}catch(e){document.documentElement.dataset.theme='light';}})();`;
@@ -299,15 +596,18 @@ document.getElementById('theme-toggle')?.addEventListener('click',function(){
   var r=document.documentElement;
   var next=r.dataset.theme==='dark'?'light':'dark';
   r.dataset.theme=next;
+  this.textContent=next==='dark'?'LIGHT':'DARK';
   try{localStorage.setItem('omn-theme',next);}catch(e){}
 });
+(function(){
+  var b=document.getElementById('theme-toggle');
+  if(b){b.textContent=document.documentElement.dataset.theme==='dark'?'LIGHT':'DARK';}
+})();
 `;
 
 function logoSvg(): string {
-  return `<svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-    <rect width="28" height="28" rx="8" fill="#1d7a42"/>
-    <path d="M5 20L11.5 9L15.5 15.5L18.5 11.5L23 20H5Z" fill="#ffffff"/>
-    <circle cx="19.5" cy="7.5" r="2" fill="#86efac"/>
+  return `<svg width="20" height="16" viewBox="0 0 24 18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="miter" aria-hidden="true">
+    <path d="M1.5 16.5L9 3.5L13.5 11L16.5 6.5L22.5 16.5H1.5Z"/>
   </svg>`;
 }
 
@@ -322,7 +622,7 @@ function layoutShell(params: {
 }): string {
   const { locale, title, active, githubRepoUrl } = params;
   const altLang = locale === 'ja' ? 'en' : 'ja';
-  const altLabel = locale === 'ja' ? 'EN' : '日本語';
+  const altLabel = locale === 'ja' ? 'EN' : 'JA';
   const q = locale === 'en' ? '?lang=en' : '';
   const path = active === 'home' ? '/' : active === 'signal' ? '/signal' : '/beacon';
 
@@ -352,11 +652,14 @@ function layoutShell(params: {
       </a>
       <nav class="nav-links" aria-label="Main">
         <a href="/${q}" class="${active === 'home' ? 'active' : ''}">${tx(locale, '概要', 'Overview')}</a>
-        <a href="/signal${q}" class="${active === 'signal' ? 'active' : ''}">${tx(locale, '電波ハブ (OMS)', 'Signal Hub (OMS)')}</a>
-        <a href="/beacon${q}" class="${active === 'beacon' ? 'active' : ''}">${tx(locale, 'ビーコン (OMB)', 'Beacon (OMB)')}</a>
+        <a href="/signal${q}" class="${active === 'signal' ? 'active' : ''}">${tx(locale, '電波ハブ', 'Signal')}</a>
+        <a href="/beacon${q}" class="${active === 'beacon' ? 'active' : ''}">${tx(locale, 'ビーコン', 'Beacon')}</a>
         <a href="${esc(githubRepoUrl)}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
-        <a href="${path}?lang=${altLang}" class="nav-btn">${altLabel}</a>
-        <button id="theme-toggle" type="button" class="nav-btn" aria-label="Toggle theme">◐</button>
+        <div class="nav-utils">
+          <a href="${path}?lang=${altLang}" class="nav-util">${altLabel}</a>
+          <span style="color:var(--border-strong);font-size:11px;">/</span>
+          <button id="theme-toggle" type="button" class="nav-util" aria-label="Toggle theme">DARK</button>
+        </div>
       </nav>
     </div>
   </header>
@@ -366,13 +669,13 @@ function layoutShell(params: {
   <footer>
     <div class="wrap footer-row">
       <div>
-        <strong>Open Mountain Network</strong> · ${tx(locale, 'コード', 'Code')}: Apache-2.0 · ${tx(locale, 'OMSデータ', 'OMS Data')}: ${OMS_LICENSE}
+        <span class="footer-strong">Open Mountain Network</span> &nbsp;·&nbsp; ${tx(locale, 'コード', 'Code')}: Apache-2.0 &nbsp;·&nbsp; ${tx(locale, 'OMS データ', 'OMS Data')}: ${OMS_LICENSE}
       </div>
       <div>
         ${tx(
           locale,
           '暫定事務局・インフラ提供: 株式会社OND（中立運営委員会へ移管可能な構成）',
-          'Initial Maintainer: OND Inc. (structured for transfer to a neutral steering committee)',
+          'Initial maintainer: OND Inc. (transferable to a neutral steering committee)',
         )}
       </div>
     </div>
@@ -392,93 +695,109 @@ export function renderHomePage(params: {
   const q = locale === 'en' ? '?lang=en' : '';
 
   const body = `
-    <section class="hero">
-      <span class="eyebrow">Open Mountain Network</span>
+    <section>
+      <div class="meta-line">
+        <span><span class="status-dot live"></span>OMS v${OMS_SPEC_VERSION} LIVE</span>
+        <span>·</span>
+        <span>DATA ${OMS_LICENSE}</span>
+        <span>·</span>
+        <span>CODE APACHE-2.0</span>
+      </div>
       <h1>${tx(
         locale,
-        '山の「生きている安全レイヤー」を、みんなで開く。',
+        '山の「生きている安全レイヤー」を、開く。',
         'Open, neutral safety layers for the mountains.',
       )}</h1>
       <p class="lead">${tx(
         locale,
-        '静的な登山道は OpenStreetMap (OSM) に任せ、既存地図には載らない「実測の携帯電波分布 (OMS)」と「圏外すれ違い・固定局見守り規格 (OMB・構想)」を、1社に囲い込まず複数アプリ・山小屋・大会・自治体で共有するための中立オープンハブです。',
-        'Static trails belong in OpenStreetMap (OSM). Open Mountain Network hosts the missing live mountain safety layers — real-world cellular signal coverage (OMS) and the draft offline proximity beacon protocol (OMB) — openly shared across apps, huts, races, and local authorities.',
+        '静的な登山道は OpenStreetMap (OSM) に任せ、既存地図に載らない「実測の携帯電波分布 (OMS)」と「圏外すれ違い・固定局見守り規格 (OMB・構想)」を、1社に囲い込まず複数アプリ・山小屋・大会・自治体で共有する中立ハブです。',
+        'Static trails belong in OpenStreetMap (OSM). Open Mountain Network hosts the missing live mountain safety layers — real-world cellular signal coverage (OMS) and the draft offline proximity beacon protocol (OMB) — openly shared across apps, huts, races, and authorities.',
       )}</p>
       <div class="actions">
-        <a class="btn btn-primary" href="/signal${q}">${tx(locale, '電波マップ・ハブを開く (OMS)', 'Open Signal Hub (OMS)')}</a>
-        <a class="btn" href="/beacon${q}">${tx(locale, 'ビーコン構想を読む (OMB Draft)', 'Read Beacon Draft (OMB)')}</a>
-        <a class="btn" href="${esc(githubRepoUrl)}" target="_blank" rel="noopener noreferrer">${tx(locale, 'OSS リポジトリ', 'OSS Repository')} ↗</a>
+        <a class="btn btn-primary" href="/signal${q}">${tx(locale, '電波マップ・ハブを開く', 'Open Signal Hub')}</a>
+        <a class="btn" href="/beacon${q}">${tx(locale, 'ビーコン構想 (Draft)', 'Beacon Draft')}</a>
+        <a class="text-link" href="${esc(githubRepoUrl)}" target="_blank" rel="noopener noreferrer">${tx(locale, 'ソースコード', 'Source code')} ↗</a>
       </div>
     </section>
 
-    <section class="stats-row" aria-label="OMS Hub Stats">
-      <div class="stat-card">
-        <div class="stat-label">${tx(locale, '集約メッシュ数 (約11m四方)', 'Aggregated Cells (~11m)')}</div>
-        <div class="stat-val">${stats.totalCells.toLocaleString()}</div>
+    <section class="ledger" aria-label="OMS Hub Stats">
+      <div class="ledger-item">
+        <div class="ledger-label">${tx(locale, 'Cells (~11m)', 'Cells (~11m)')}</div>
+        <div class="ledger-val">${stats.totalCells.toLocaleString()}</div>
       </div>
-      <div class="stat-card">
-        <div class="stat-label">${tx(locale, '総サンプル数', 'Total Samples')}</div>
-        <div class="stat-val">${stats.totalSamples.toLocaleString()}</div>
+      <div class="ledger-item">
+        <div class="ledger-label">${tx(locale, 'Samples', 'Samples')}</div>
+        <div class="ledger-val">${stats.totalSamples.toLocaleString()}</div>
       </div>
-      <div class="stat-card">
-        <div class="stat-label">${tx(locale, '参加ソース数', 'Active Sources')}</div>
-        <div class="stat-val">${stats.registeredSources.toLocaleString()}</div>
+      <div class="ledger-item">
+        <div class="ledger-label">${tx(locale, 'Sources', 'Sources')}</div>
+        <div class="ledger-val">${stats.registeredSources.toLocaleString()}</div>
       </div>
-      <div class="stat-card">
-        <div class="stat-label">${tx(locale, '最終観測日', 'Last Observed')}</div>
-        <div class="stat-val" style="font-size:20px; padding-top:6px;">${esc(stats.lastObservedDate ?? '—')}</div>
-      </div>
-    </section>
-
-    <section class="grid-3">
-      <div class="card">
-        <span class="badge">${tx(locale, '既存標準', 'Existing Standard')}</span>
-        <h3 style="margin-top:8px;">OpenStreetMap (OSM)</h3>
-        <p class="muted small">${tx(
-          locale,
-          '登山道・林道・地物などの静的ジオメトリ。自前で重複DBを作らず、OSMを利用・還元します。',
-          'Static trail geometry and terrain features. We reuse and contribute back to OSM instead of duplicating it.',
-        )}</p>
-        <p class="small"><a href="https://www.openstreetmap.org/" target="_blank" rel="noopener noreferrer">openstreetmap.org ↗</a></p>
-      </div>
-      <div class="card">
-        <span class="badge badge-ok">${tx(locale, '稼働中 · CC0-1.0', 'Live · CC0-1.0')}</span>
-        <h3 style="margin-top:8px;">Open Mountain Signal (OMS)</h3>
-        <p class="muted small">${tx(
-          locale,
-          '登山者・ランナー・山小屋の実測から集約する携帯電波メッシュ。双方向 API（取得・Push投入・Pull連携）で誰でも参加できます。',
-          'Real-world cellular reception mesh aggregated from hikers, runners, huts, and partner apps via open read, push ingest, and pull federation APIs.',
-        )}</p>
-        <p class="small"><a href="/signal${q}">${tx(locale, 'マップと参加方法 →', 'Explore map & participate →')}</a></p>
-      </div>
-      <div class="card">
-        <span class="badge badge-warn">${tx(locale, '準備会ドラフト', 'WG Draft')}</span>
-        <h3 style="margin-top:8px;">Open Mountain Beacon (OMB)</h3>
-        <p class="muted small">${tx(
-          locale,
-          '雪崩ビーコン457kHzの現代版を目指す、圏外すれ違い・固定局見守り規格の構想。知財・安全レビュー完了まで議論段階に限定します。',
-          'Working group draft for an interoperable offline safety beacon ("digital 457 kHz"). Remains discussion-only pending formal patent FTO and safety reviews.',
-        )}</p>
-        <p class="small"><a href="/beacon${q}">${tx(locale, '理念と境界を読む →', 'Read charter & scope →')}</a></p>
+      <div class="ledger-item">
+        <div class="ledger-label">${tx(locale, 'Last Observed', 'Last Observed')}</div>
+        <div class="ledger-val" style="font-size:21px; padding-top:5px;">${esc(stats.lastObservedDate ?? '—')}</div>
       </div>
     </section>
 
-    <section class="section card">
-      <h2>${tx(locale, 'なぜ「中立ハブ × CC0-1.0」なのか', 'Why a Neutral Hub with CC0-1.0?')}</h2>
-      <div class="grid-2" style="margin-top:10px;">
-        <div>
-          <h3>${tx(locale, '1. 囲い込みなし・ロックインなし', '1. No Lock-In')}</h3>
-          <p class="muted small">${tx(
+    <section class="band" style="border-top:0; margin-top:44px; padding-top:0;">
+      <div class="cols-3">
+        <div class="col-item">
+          <div class="col-index">
+            <span>01</span>
+            <span class="col-status"><span class="status-dot neutral"></span>EXTERNAL</span>
+          </div>
+          <h3>OpenStreetMap (OSM)</h3>
+          <p class="small">${tx(
             locale,
-            'ハブ本体は Apache-2.0 のオープンソース、OMS データは CC0-1.0 で全量ダウンロード可能。立ち上げ期は株式会社OND（IBUKI）が暫定事務局を担いますが、IBUKI も参加ソースの1つ（source_id: ibuki）として並列に扱います。',
-            'The hub server is Apache-2.0 open source and OMS data is CC0-1.0 with full bulk export. OND Inc. (IBUKI) serves as the initial maintainer, while IBUKI participates as just one source (source_id: ibuki).',
+            '登山道・林道・地物などの静的ジオメトリ。重複する地図DBは作らず、既存の世界標準を利用し還元します。',
+            'Static trail geometry and terrain features. We reuse and contribute back to OSM instead of duplicating it.',
+          )}</p>
+          <div class="col-foot"><a href="https://www.openstreetmap.org/" target="_blank" rel="noopener noreferrer">openstreetmap.org ↗</a></div>
+        </div>
+        <div class="col-item">
+          <div class="col-index">
+            <span>02</span>
+            <span class="col-status"><span class="status-dot live"></span>LIVE · CC0-1.0</span>
+          </div>
+          <h3>Open Mountain Signal (OMS)</h3>
+          <p class="small">${tx(
+            locale,
+            '登山者・ランナー・山小屋の実測から集約する約11m四方の携帯電波メッシュ。取得・Push投入・Pull連携に対応します。',
+            'Real-world cellular reception mesh at ~11m resolution aggregated via open read, push ingest, and pull federation APIs.',
+          )}</p>
+          <div class="col-foot"><a href="/signal${q}">${tx(locale, 'マップと参加方法 →', 'Explore map & participate →')}</a></div>
+        </div>
+        <div class="col-item">
+          <div class="col-index">
+            <span>03</span>
+            <span class="col-status"><span class="status-dot warn"></span>WG DRAFT</span>
+          </div>
+          <h3>Open Mountain Beacon (OMB)</h3>
+          <p class="small">${tx(
+            locale,
+            '雪崩ビーコン 457 kHz の現代版を目指す、圏外すれ違い・固定局見守り規格。知財・安全レビュー完了まで議論段階に限定します。',
+            'Working group draft for an interoperable offline safety beacon ("digital 457 kHz"). Discussion-only pending FTO and safety reviews.',
+          )}</p>
+          <div class="col-foot"><a href="/beacon${q}">${tx(locale, '理念と境界を読む →', 'Read charter & scope →')}</a></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band">
+      <div class="cols-2">
+        <div>
+          <h2>${tx(locale, '中立性と出口の保証', 'Neutrality & Open Exit')}</h2>
+          <p class="small">${tx(
+            locale,
+            'ハブ本体は Apache-2.0 のオープンソース、集約データは CC0-1.0 で全量エクスポート可能です。立ち上げ期は株式会社OND（IBUKI）が暫定事務局を担いますが、IBUKI も参加ソースの1つ（source_id: ibuki）として並列に扱います。',
+            'The hub server is Apache-2.0 open source and aggregated OMS data is CC0-1.0 with full bulk export. OND Inc. (IBUKI) serves as the initial maintainer, while IBUKI participates as one regular source (source_id: ibuki).',
           )}</p>
         </div>
         <div>
-          <h3>${tx(locale, '2. 集めるほど価値が増える双方向構造', '2. Two-Way Network Effect')}</h3>
-          <p class="muted small">${tx(
+          <h2>${tx(locale, '双方向ネットワーク効果', 'Two-Way Aggregation')}</h2>
+          <p class="small">${tx(
             locale,
-            '一方的に出すだけでなく、他アプリからの匿名セル差分 Push、山小屋・ガイドの手動スポット報告、公開フィードの Pull 連携を受け付けて合算し、全参加者に返します。',
+            '一方的な公開ではなく、他アプリからの匿名セル差分 Push、山小屋・ガイドの手動スポット報告、HTTPS 公開フィードの Pull 連携を受け付けて合算し、全参加者へ還元します。',
             'Rather than one-way publishing, the hub accepts anonymous cell deltas via Push API, manual spot reports from huts and guides, and HTTPS federation feeds — merging everything for everyone.',
           )}</p>
         </div>
@@ -510,36 +829,42 @@ export function renderSignalHubPage(params: {
   const contributorRows = contributors
     .map(
       (c) => `<tr>
-        <td>${c.websiteUrl ? `<a href="${esc(c.websiteUrl)}" target="_blank" rel="noopener noreferrer">${esc(c.name)}</a>` : esc(c.name)} <span class="muted small">(${esc(c.id)})</span></td>
-        <td><span class="badge">${esc(c.kind)}</span></td>
-        <td class="num">${c.cellCount.toLocaleString()}</td>
-        <td class="num">${c.sampleCount.toLocaleString()}</td>
-        <td>${esc(c.lastObservedDate ?? '—')}</td>
+        <td>${c.websiteUrl ? `<a href="${esc(c.websiteUrl)}" target="_blank" rel="noopener noreferrer">${esc(c.name)}</a>` : esc(c.name)} <span class="mono muted" style="font-size:12px;">${esc(c.id)}</span></td>
+        <td><span class="kind-tag">${esc(c.kind)}</span></td>
+        <td class="num mono">${c.cellCount.toLocaleString()}</td>
+        <td class="num mono">${c.sampleCount.toLocaleString()}</td>
+        <td class="mono muted">${esc(c.lastObservedDate ?? '—')}</td>
       </tr>`,
     )
     .join('');
 
   const body = `
-    <section class="hero">
-      <span class="eyebrow">OMS v${OMS_SPEC_VERSION} · ${OMS_LICENSE}</span>
-      <h1>${tx(locale, 'Open Mountain Signal (OMS) 電波ハブ', 'Open Mountain Signal (OMS) Hub')}</h1>
+    <section>
+      <div class="meta-line">
+        <span><span class="status-dot live"></span>OMS v${OMS_SPEC_VERSION}</span>
+        <span>·</span>
+        <span>GRID 0.0001° (~11m × 9m)</span>
+        <span>·</span>
+        <span>LICENSE ${OMS_LICENSE}</span>
+      </div>
+      <h1>${tx(locale, 'Open Mountain Signal', 'Open Mountain Signal')}</h1>
       <p class="lead">${tx(
         locale,
-        '登山道・稜線・谷での実測携帯電波メッシュ（0.0001° ≒ 約11m × 9m）を集約・公開する双方向ハブです。未測定地点は補間せず空白のままにし、誤認を防ぎます。',
-        'Two-way hub aggregating real-world mountain cellular signal measurements at 0.0001° (~11m × 9m) resolution. Unmeasured terrain stays blank to avoid false confidence.',
+        '登山道・稜線・谷での実測携帯電波メッシュを集約・公開する双方向ハブです。未測定地点は補間せず空白のままにし、誤認を防ぎます。',
+        'Two-way hub aggregating real-world mountain cellular reception measurements at 0.0001° (~11m × 9m) resolution. Unmeasured terrain stays blank to avoid false confidence.',
       )}</p>
       <div class="actions">
-        <a class="btn btn-primary" href="/api/v1/signal.geojson?download=1">GeoJSON ${tx(locale, 'ダウンロード', 'Download')}</a>
-        <a class="btn" href="/api/v1/signal.ndjson?download=1">NDJSON ${tx(locale, 'ダウンロード', 'Download')}</a>
-        <a class="btn" href="${esc(githubRepoUrl)}/blob/main/docs/oms-spec-v0.1.md" target="_blank" rel="noopener noreferrer">${tx(locale, '技術仕様', 'Spec')} ↗</a>
-        <a class="btn" href="${esc(githubRepoUrl)}/tree/main/packages/oms-expo-signal" target="_blank" rel="noopener noreferrer">${tx(locale, '計測 SDK (Expo)', 'Expo Signal SDK')} ↗</a>
+        <a class="btn btn-primary" href="/api/v1/signal.geojson?download=1">GeoJSON</a>
+        <a class="btn" href="/api/v1/signal.ndjson?download=1">NDJSON</a>
+        <a class="text-link" href="${esc(githubRepoUrl)}/blob/main/docs/oms-spec-v0.1.md" target="_blank" rel="noopener noreferrer">${tx(locale, '技術仕様', 'Specification')} ↗</a>
+        <a class="text-link" href="${esc(githubRepoUrl)}/tree/main/packages/oms-expo-signal" target="_blank" rel="noopener noreferrer">${tx(locale, '計測 SDK (Expo)', 'Expo SDK')} ↗</a>
       </div>
     </section>
 
-    <section class="section card">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+    <section class="band-tight">
+      <div class="map-head">
         <h2 style="margin:0;">${tx(locale, '統合電波マップ', 'Combined Signal Map')}</h2>
-        <span class="muted small">${tx(locale, 'セル数', 'Cells')}: <strong id="map-cell-count">${stats.totalCells.toLocaleString()}</strong> · ${tx(locale, 'サンプル数', 'Samples')}: <strong id="map-sample-count">${stats.totalSamples.toLocaleString()}</strong></span>
+        <span class="map-meta">${tx(locale, 'CELLS', 'CELLS')} <strong id="map-cell-count" style="color:var(--text);">${stats.totalCells.toLocaleString()}</strong> &nbsp;/&nbsp; ${tx(locale, 'SAMPLES', 'SAMPLES')} <strong id="map-sample-count" style="color:var(--text);">${stats.totalSamples.toLocaleString()}</strong></span>
       </div>
       <div class="chips" role="group" aria-label="Carrier filter">
         <button class="chip active" data-carrier="all">${tx(locale, 'すべて', 'All')}</button>
@@ -550,29 +875,31 @@ export function renderSignalHubPage(params: {
       </div>
       <div id="oms-map" aria-label="Open Mountain Signal Map"></div>
       <div class="legend">
-        <span><span class="dot" style="background:#16a34a;"></span>${tx(locale, '良好 (good)', 'Good')}</span>
-        <span><span class="dot" style="background:#d97706;"></span>${tx(locale, '不安定 (weak)', 'Weak')}</span>
-        <span><span class="dot" style="background:#dc2626;"></span>${tx(locale, '圏外 (offline)', 'Offline')}</span>
-        <span>${tx(locale, '※ 地図をクリックすると下のスポット報告に座標が入ります', 'Tip: Click the map to prefill coordinates in the Spot Report form below')}</span>
+        <div class="legend-group">
+          <span><span class="status-dot live"></span>${tx(locale, '良好 good', 'good')}</span>
+          <span><span class="status-dot warn"></span>${tx(locale, '不安定 weak', 'weak')}</span>
+          <span><span class="status-dot off"></span>${tx(locale, '圏外 offline', 'offline')}</span>
+        </div>
+        <span>${tx(locale, '地図クリックで下のスポット報告に座標を自動入力', 'Click map to prefill coordinates below')}</span>
       </div>
     </section>
 
-    <section class="section card">
-      <h2>${tx(locale, '参加ソース・コントリビューター', 'Contributors & Active Sources')}</h2>
-      <p class="muted small">${tx(
+    <section class="band">
+      <h2>${tx(locale, '参加ソース', 'Contributors')}</h2>
+      <p class="small">${tx(
         locale,
-        '提供元 (source_id) ごとに分離保存し、公開 API で合算配信しています。スパムや計測異常時は該当ソースのみ即時に隔離できます。',
-        'Data is stored per source_id and merged on read. If a source experiences faulty readings or abuse, it can be paused instantly without affecting others.',
+        '提供元 (source_id) ごとに分離保存し、公開 API で合算配信しています。異常時は該当ソースのみ即時に隔離できます。',
+        'Stored per source_id and merged on read. Faulty or abusive sources can be paused independently.',
       )}</p>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>${tx(locale, '提供元', 'Source')}</th>
-              <th>${tx(locale, '種別', 'Kind')}</th>
-              <th class="num">${tx(locale, 'セル数', 'Cells')}</th>
-              <th class="num">${tx(locale, 'サンプル数', 'Samples')}</th>
-              <th>${tx(locale, '最終観測日', 'Last Observed')}</th>
+              <th>${tx(locale, 'Source', 'Source')}</th>
+              <th>${tx(locale, 'Kind', 'Kind')}</th>
+              <th class="num">${tx(locale, 'Cells', 'Cells')}</th>
+              <th class="num">${tx(locale, 'Samples', 'Samples')}</th>
+              <th>${tx(locale, 'Last Observed', 'Last Observed')}</th>
             </tr>
           </thead>
           <tbody id="contributors-tbody">
@@ -582,113 +909,111 @@ export function renderSignalHubPage(params: {
       </div>
     </section>
 
-    <section class="section grid-2">
-      <div class="card">
-        <h2>${tx(locale, 'スポット報告（開発不要）', 'Quick Spot Report')}</h2>
-        <p class="muted small">${tx(
-          locale,
-          '山小屋前・分岐・山頂などでの実測を1点から匿名投稿できます（個人情報は保存しません）。',
-          'Submit a single anonymous field observation (hut, ridge, junction). No personal data is stored.',
-        )}</p>
-        <form id="spot-form">
-          <div class="form-grid">
-            <div>
-              <label for="spot-lat">${tx(locale, '緯度 (Latitude)', 'Latitude')}</label>
-              <input id="spot-lat" name="lat" type="number" step="0.0001" required placeholder="35.0221" />
+    <section class="band">
+      <div class="cols-2">
+        <div>
+          <h2>${tx(locale, 'スポット報告', 'Quick Spot Report')}</h2>
+          <p class="small">${tx(
+            locale,
+            '山小屋前・分岐・山頂などでの実測を1点から匿名投稿できます。個人情報は保存しません。',
+            'Submit a single anonymous field observation. No personal data is stored.',
+          )}</p>
+          <form id="spot-form">
+            <div class="form-grid">
+              <div>
+                <label for="spot-lat">Latitude</label>
+                <input id="spot-lat" name="lat" type="number" step="0.0001" required placeholder="35.0221" />
+              </div>
+              <div>
+                <label for="spot-lon">Longitude</label>
+                <input id="spot-lon" name="lon" type="number" step="0.0001" required placeholder="135.7964" />
+              </div>
+              <div>
+                <label for="spot-carrier">${tx(locale, 'Carrier', 'Carrier')}</label>
+                <select id="spot-carrier" name="carrier">
+                  <option value="docomo">docomo</option>
+                  <option value="au">au</option>
+                  <option value="softbank">SoftBank</option>
+                  <option value="rakuten">Rakuten</option>
+                  <option value="unknown">${tx(locale, '不明', 'Unknown')}</option>
+                </select>
+              </div>
+              <div>
+                <label for="spot-status">${tx(locale, 'Status', 'Status')}</label>
+                <select id="spot-status" name="status">
+                  <option value="good">${tx(locale, '良好 (good)', 'Good')}</option>
+                  <option value="weak">${tx(locale, '不安定 (weak)', 'Weak')}</option>
+                  <option value="offline">${tx(locale, '圏外 (offline)', 'Offline')}</option>
+                </select>
+              </div>
             </div>
-            <div>
-              <label for="spot-lon">${tx(locale, '経度 (Longitude)', 'Longitude')}</label>
-              <input id="spot-lon" name="lon" type="number" step="0.0001" required placeholder="135.7964" />
+            <div style="margin-top:16px;">
+              <button type="submit" class="btn btn-primary">${tx(locale, '匿名で送信', 'Submit Report')}</button>
             </div>
-            <div>
-              <label for="spot-carrier">${tx(locale, 'キャリア', 'Carrier')}</label>
-              <select id="spot-carrier" name="carrier">
-                <option value="docomo">docomo</option>
-                <option value="au">au</option>
-                <option value="softbank">SoftBank</option>
-                <option value="rakuten">Rakuten</option>
-                <option value="unknown">${tx(locale, '不明', 'Unknown')}</option>
-              </select>
-            </div>
-            <div>
-              <label for="spot-status">${tx(locale, 'つながりやすさ', 'Status')}</label>
-              <select id="spot-status" name="status">
-                <option value="good">${tx(locale, '良好 (good)', 'Good')}</option>
-                <option value="weak">${tx(locale, '不安定 (weak)', 'Weak')}</option>
-                <option value="offline">${tx(locale, '圏外 (offline)', 'Offline')}</option>
-              </select>
-            </div>
-          </div>
-          <div style="margin-top:12px;">
-            <button type="submit" class="btn btn-primary">${tx(locale, '匿名で送信', 'Submit Report')}</button>
-          </div>
-          <div id="spot-msg" class="msg" role="status"></div>
-        </form>
-      </div>
+            <div id="spot-msg" class="msg" role="status"></div>
+          </form>
+        </div>
 
-      <div class="card">
-        <h2>${tx(locale, 'データ提供パートナー参加申請', 'Join as a Data Partner')}</h2>
-        <p class="muted small">${tx(
-          locale,
-          '登山アプリ、山小屋、大会運営、自治体、研究機関の参加をお待ちしています。Push API キー発行または HTTPS フェデレーション登録に対応します。',
-          'Apps, mountain huts, race organizers, municipalities, and researchers can push anonymous deltas via API key or register an HTTPS CC0 federation feed.',
-        )}</p>
-        <form id="apply-form">
-          <div class="form-grid">
-            <div>
-              <label for="app-org">${tx(locale, '団体・アプリ名', 'Organization / App')}</label>
-              <input id="app-org" name="orgName" type="text" required placeholder="Example Trail App" />
+        <div>
+          <h2>${tx(locale, 'パートナー参加申請', 'Join as a Data Partner')}</h2>
+          <p class="small">${tx(
+            locale,
+            '登山アプリ、山小屋、大会運営、自治体、研究機関の参加を受け付けています。Push API または HTTPS Pull 連携に対応します。',
+            'Open to apps, mountain huts, race organizers, authorities, and researchers via Push API or HTTPS federation feeds.',
+          )}</p>
+          <form id="apply-form">
+            <div class="form-grid">
+              <div>
+                <label for="app-org">${tx(locale, 'Organization / App', 'Organization / App')}</label>
+                <input id="app-org" name="orgName" type="text" required placeholder="Example Trail App" />
+              </div>
+              <div>
+                <label for="app-kind">${tx(locale, 'Kind', 'Kind')}</label>
+                <select id="app-kind" name="kind">
+                  <option value="app">${tx(locale, 'アプリ / サービス', 'App / Service')}</option>
+                  <option value="hut">${tx(locale, '山小屋 / ガイド', 'Mountain Hut / Guide')}</option>
+                  <option value="race">${tx(locale, '大会運営', 'Race Organizer')}</option>
+                  <option value="municipality">${tx(locale, '自治体 / 団体', 'Municipality / Org')}</option>
+                  <option value="federation">${tx(locale, 'Pull フェデレーション', 'Federation Feed')}</option>
+                </select>
+              </div>
+              <div>
+                <label for="app-email">${tx(locale, 'Contact Email', 'Contact Email')}</label>
+                <input id="app-email" name="contactEmail" type="email" required placeholder="team@example.org" />
+              </div>
+              <div>
+                <label for="app-url">${tx(locale, 'Website (optional)', 'Website (optional)')}</label>
+                <input id="app-url" name="websiteUrl" type="url" placeholder="https://example.org" />
+              </div>
             </div>
-            <div>
-              <label for="app-kind">${tx(locale, '種別', 'Kind')}</label>
-              <select id="app-kind" name="kind">
-                <option value="app">${tx(locale, 'アプリ / サービス', 'App / Service')}</option>
-                <option value="hut">${tx(locale, '山小屋 / ガイド', 'Mountain Hut / Guide')}</option>
-                <option value="race">${tx(locale, '大会運営', 'Race Organizer')}</option>
-                <option value="municipality">${tx(locale, '自治体 / 団体', 'Municipality / Org')}</option>
-                <option value="federation">${tx(locale, 'Pull フェデレーション', 'Federation Feed')}</option>
-              </select>
+            <div class="field">
+              <label for="app-feed">${tx(locale, 'HTTPS OMS Feed URL (optional)', 'HTTPS OMS Feed URL (optional)')}</label>
+              <input id="app-feed" name="feedUrl" type="url" placeholder="https://example.org/api/signal.ndjson" />
             </div>
-            <div>
-              <label for="app-email">${tx(locale, '連絡先メール', 'Contact Email')}</label>
-              <input id="app-email" name="contactEmail" type="email" required placeholder="team@example.org" />
+            <div class="field">
+              <label for="app-note">${tx(locale, 'Notes / Region', 'Notes / Region')}</label>
+              <textarea id="app-note" name="message" placeholder="${tx(locale, '対象山域、Push API 利用希望など', 'Target region, Push API interest, or questions')}"></textarea>
             </div>
-            <div>
-              <label for="app-url">${tx(locale, 'Webサイト (任意)', 'Website (optional)')}</label>
-              <input id="app-url" name="websiteUrl" type="url" placeholder="https://example.org" />
+            <div style="margin-top:16px;">
+              <button type="submit" class="btn btn-primary">${tx(locale, '申請を送信', 'Submit Application')}</button>
             </div>
-          </div>
-          <div style="margin-top:10px;">
-            <label for="app-feed">${tx(locale, '公開 OMS フィード URL (Pull 連携の場合)', 'OMS Federation Feed URL (optional, https://)')}</label>
-            <input id="app-feed" name="feedUrl" type="url" placeholder="https://example.org/api/signal.ndjson" />
-          </div>
-          <div style="margin-top:10px;">
-            <label for="app-note">${tx(locale, '想定エリア・メモ', 'Notes / Region')}</label>
-            <textarea id="app-note" name="message" placeholder="${tx(locale, '対象山域、Push API 利用希望、その他ご質問など', 'Target region, API push interest, or questions')}"></textarea>
-          </div>
-          <div style="margin-top:12px;">
-            <button type="submit" class="btn btn-primary">${tx(locale, '参加を申請', 'Apply')}</button>
-          </div>
-          <div id="apply-msg" class="msg" role="status"></div>
-        </form>
+            <div id="apply-msg" class="msg" role="status"></div>
+          </form>
+        </div>
       </div>
     </section>
 
-    <section class="section card">
+    <section class="band">
       <h2>${tx(locale, 'API クイックスタート', 'API Quickstart')}</h2>
-      <p class="small muted">${tx(locale, '取得（認証不要・CORS許可・CC0-1.0）', 'Read (no auth, CORS *, CC0-1.0)')}</p>
+      <div class="code-label">${tx(locale, 'Read · 認証不要 / CORS * / CC0-1.0', 'Read · No auth / CORS * / CC0-1.0')}</div>
       <pre><code>curl "${esc(geojsonUrl)}?carrier=docomo&amp;minSamples=1"
 curl "${esc(ndjsonUrl)}?bbox=135.7,34.9,135.9,35.1"</code></pre>
-      <p class="small muted" style="margin-top:14px;">${tx(
-        locale,
-        '投入（パートナー API キー制・生サンプルまたは事前集計匿名セル差分に対応）',
-        'Push Ingest (contributor API key — accepts raw samples or pre-aggregated anonymous cell deltas)',
-      )}</p>
+      <div class="code-label">${tx(locale, 'Push Ingest · API キー制 / 生サンプルまたは匿名セル差分', 'Push Ingest · API key / Raw samples or pre-aggregated cell deltas')}</div>
       <pre><code>curl -X POST "${esc(ingestUrl)}" \\
   -H "Authorization: Bearer $OMS_CONTRIBUTOR_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{"cells":[{"latIdx":350221,"lonIdx":1357964,"carrier":"docomo","sampleCount":3,"reachableCount":3,"dbmSum":-276,"dbmCount":3}]}'</code></pre>
-      <div class="notice">${esc(locale === 'en' ? OMS_DISCLAIMER_EN : OMS_DISCLAIMER_JA)}</div>
+      <div class="note-line">${esc(locale === 'en' ? OMS_DISCLAIMER_EN : OMS_DISCLAIMER_JA)}</div>
     </section>
   `;
 
@@ -748,9 +1073,9 @@ curl "${esc(ndjsonUrl)}?bbox=135.7,34.9,135.9,35.1"</code></pre>
               'good', '#16a34a',
               'weak', '#d97706',
               'offline', '#dc2626',
-              '#64748b'
+              '#737373'
             ],
-            'circle-opacity': 0.85,
+            'circle-opacity': 0.88,
             'circle-stroke-color': '#ffffff',
             'circle-stroke-width': 1
           }
@@ -807,11 +1132,11 @@ curl "${esc(ndjsonUrl)}?bbox=135.7,34.9,135.9,35.1"</code></pre>
       if (!tbody || !Array.isArray(data.contributors)) return;
       tbody.innerHTML = data.contributors.map(function(c){
         var name = c.websiteUrl ? '<a href="' + encodeURI(c.websiteUrl) + '" target="_blank" rel="noopener">' + escapeHtml(c.name) + '</a>' : escapeHtml(c.name);
-        return '<tr><td>' + name + ' <span class="muted small">(' + escapeHtml(c.id) + ')</span></td>'
-          + '<td><span class="badge">' + escapeHtml(c.kind) + '</span></td>'
-          + '<td class="num">' + Number(c.cellCount || 0).toLocaleString() + '</td>'
-          + '<td class="num">' + Number(c.sampleCount || 0).toLocaleString() + '</td>'
-          + '<td>' + escapeHtml(c.lastObservedDate || '—') + '</td></tr>';
+        return '<tr><td>' + name + ' <span class="mono muted" style="font-size:12px;">' + escapeHtml(c.id) + '</span></td>'
+          + '<td><span class="kind-tag">' + escapeHtml(c.kind) + '</span></td>'
+          + '<td class="num mono">' + Number(c.cellCount || 0).toLocaleString() + '</td>'
+          + '<td class="num mono">' + Number(c.sampleCount || 0).toLocaleString() + '</td>'
+          + '<td class="mono muted">' + escapeHtml(c.lastObservedDate || '—') + '</td></tr>';
       }).join('');
     } catch (e) {}
   }
@@ -897,16 +1222,20 @@ export function renderBeaconPage(params: {
   const q = locale === 'en' ? '?lang=en' : '';
 
   const body = `
-    <section class="hero">
-      <span class="badge badge-warn">${tx(locale, 'Draft / Working Group — 議論段階', 'Draft / Working Group — Discussion Only')}</span>
-      <h1 style="margin-top:12px;">Open Mountain Beacon (OMB)</h1>
+    <section>
+      <div class="meta-line">
+        <span><span class="status-dot warn"></span>WORKING GROUP DRAFT</span>
+        <span>·</span>
+        <span>DISCUSSION ONLY</span>
+      </div>
+      <h1>Open Mountain Beacon (OMB)</h1>
       <p class="lead">${tx(
         locale,
         '雪崩ビーコンの 457 kHz 世界標準化にならい、異なるアプリ・機器・固定局のあいだで圏外通過検知を相互に助け合うためのオープン安全規格構想です。',
         'A working group concept for an interoperable, multi-vendor offline proximity and fixed-station safety beacon protocol — a "digital 457 kHz" for mountain safety.',
       )}</p>
-      <div class="notice">
-        <strong>${tx(locale, '重要ステータス', 'Status Notice')}:</strong>
+      <div class="note-line warn">
+        <strong>${tx(locale, 'ステータス', 'Status')}:</strong>
         ${tx(
           locale,
           'OMB は現在、準備会によるドラフト議論段階です。正式な知財（FTO）調査、プライバシー・追跡悪用防止レビュー、および安全評価が完了するまで、本番向けの見守り・中継コードや相互接続ソフトウェアは公開・配布していません。',
@@ -914,34 +1243,36 @@ export function renderBeaconPage(params: {
         )}
       </div>
       <div class="actions">
-        <a class="btn btn-primary" href="${esc(githubRepoUrl)}/blob/main/docs/omb-charter-draft.md" target="_blank" rel="noopener noreferrer">${tx(locale, '設立趣意ドラフトを読む', 'Read Charter Draft')} ↗</a>
-        <a class="btn" href="${esc(githubRepoUrl)}/discussions" target="_blank" rel="noopener noreferrer">${tx(locale, '意見交換 (GitHub)', 'Discussions')} ↗</a>
-        <a class="btn" href="/signal${q}">${tx(locale, '先に稼働中の電波ハブ (OMS) →', 'Explore Live Signal Hub (OMS) →')}</a>
+        <a class="btn btn-primary" href="${esc(githubRepoUrl)}/blob/main/docs/omb-charter-draft.md" target="_blank" rel="noopener noreferrer">${tx(locale, '設立趣意ドラフト', 'Charter Draft')} ↗</a>
+        <a class="btn" href="${esc(githubRepoUrl)}/discussions" target="_blank" rel="noopener noreferrer">${tx(locale, '意見交換', 'Discussions')} ↗</a>
+        <a class="text-link" href="/signal${q}">${tx(locale, '稼働中の電波ハブ (OMS) →', 'Live Signal Hub (OMS) →')}</a>
       </div>
     </section>
 
-    <section class="grid-2 section">
-      <div class="card">
-        <h2>${tx(locale, '目指す共通ルール（最小限）', 'Core Principles')}</h2>
-        <ul class="muted small" style="padding-left:18px; margin:8px 0 0;">
-          <li>${tx(locale, '観測時刻・到着時刻・観測方法・精度を区別し、「未確認」を安否確認済みと誤認させない表示意味の統一。', 'Consistent semantics separating observed time, arrival time, method, and accuracy — never conflating silence with distress or safety.')}</li>
-          <li>${tx(locale, '発信・検知協力・共有先選択はすべて Opt-in（初期停止）。同意撤回・期限切れで失効。', 'Opt-in by default for broadcasting, assisting, and recipient selection, with explicit expiration and revocation.')}</li>
-          <li>${tx(locale, '全登山者の軌跡を1か所に集める集中台帳は持たない。', 'No centralized registry tracking all hikers.')}</li>
-          <li>${tx(locale, '発起人に常任議長や拒否権を与えない中立な運営委員会ガバナンス。', 'Neutral steering committee governance with no founder veto or vendor lock-in.')}</li>
-        </ul>
-      </div>
-      <div class="card">
-        <h2>${tx(locale, '段階的アプローチ', 'Phased Approach')}</h2>
-        <p class="muted small">${tx(
-          locale,
-          'まずは低リスクで即時価値のある Open Mountain Signal (OMS) 電波ハブを本番運用し、複数団体での協業実績を作りながら、OMB については専門家レビュー・室内検証・中立準備会の形成を慎重に進めます。',
-          'We start by operating the low-risk, immediately useful Open Mountain Signal (OMS) hub in production, while advancing OMB carefully through specialist legal/safety review, controlled lab validation, and multi-organization governance.',
-        )}</p>
-        <p class="muted small" style="margin-top:8px;">${tx(
-          locale,
-          '参加希望・コメントは GitHub Discussions または OMS ページの申請フォームからお知らせください。',
-          'To join the working group discussion, please reach out via GitHub Discussions or the partner application form on the OMS page.',
-        )}</p>
+    <section class="band">
+      <div class="cols-2">
+        <div>
+          <h2>${tx(locale, '目指す共通ルール', 'Core Principles')}</h2>
+          <ul class="plain-list">
+            <li>${tx(locale, '観測時刻・到着時刻・観測方法・精度を区別し、「未確認」を安否確認済みと誤認させない。', 'Separate observed time, arrival time, method, and accuracy — never conflating silence with safety or distress.')}</li>
+            <li>${tx(locale, '発信・検知協力・共有先選択はすべて Opt-in（初期停止）。同意撤回・期限切れで失効。', 'Opt-in by default for broadcasting, assisting, and recipient selection, with explicit expiration and revocation.')}</li>
+            <li>${tx(locale, '全登山者の軌跡を1か所に集める集中台帳は持たない。', 'No centralized registry tracking all hikers.')}</li>
+            <li>${tx(locale, '発起人に常任議長や拒否権を与えない中立な運営委員会ガバナンス。', 'Neutral steering committee governance with no founder veto or vendor lock-in.')}</li>
+          </ul>
+        </div>
+        <div>
+          <h2>${tx(locale, '段階的アプローチ', 'Phased Approach')}</h2>
+          <p class="small">${tx(
+            locale,
+            'まずは低リスクで即時価値のある Open Mountain Signal (OMS) 電波ハブを本番運用し、複数団体での協業実績を作りながら、OMB については専門家レビュー・室内検証・中立準備会の形成を慎重に進めます。',
+            'We start by operating the low-risk, immediately useful Open Mountain Signal (OMS) hub in production, while advancing OMB carefully through specialist legal/safety review, controlled lab validation, and multi-organization governance.',
+          )}</p>
+          <p class="small" style="margin-top:14px;">${tx(
+            locale,
+            '参加希望・コメントは GitHub Discussions または電波ハブの申請フォームからお知らせください。',
+            'To join the working group discussion, reach out via GitHub Discussions or the partner application form on the Signal Hub page.',
+          )}</p>
+        </div>
       </div>
     </section>
   `;
