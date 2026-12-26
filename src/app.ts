@@ -21,9 +21,24 @@ import {
   validateCellDeltas,
   type SignalSampleInput,
 } from './oms.js';
+import {
+  OMB_DEFAULT_TTL_HOURS,
+  OMB_ENC_SCHEME,
+  OMB_SANDBOX_ISSUER_ID,
+  OMB_SPEC_VERSION,
+  getOmbIssuerRecord,
+  getOmbStats,
+  ingestOmbSightings,
+  listPublicIssuers,
+  normalizeIssuerId,
+  pullOmbSightings,
+  registerOmbIssuer,
+  type OmbSightingInput,
+} from './omb.js';
 import { UPDATES, renderUpdatesRss } from './updates.js';
 import {
   renderBeaconPage,
+  renderBeaconSpecPage,
   renderHomePage,
   renderSignalHubPage,
   renderSignalSpecPage,
@@ -38,6 +53,7 @@ export type AppConfig = {
   githubRepoUrl?: string | null;
   spotRateLimitPerMin?: number;
   applyRateLimitPerMin?: number;
+  ombSandboxRateLimitPerMin?: number;
   fetchImpl?: typeof fetch;
 };
 
@@ -115,6 +131,10 @@ export function createApp(config: AppConfig): Hono {
 
   const checkSpotLimit = createMemoryRateLimiter(config.spotRateLimitPerMin ?? 10, 60_000);
   const checkApplyLimit = createMemoryRateLimiter(config.applyRateLimitPerMin ?? 5, 60_000);
+  const checkOmbSandboxLimit = createMemoryRateLimiter(
+    config.ombSandboxRateLimitPerMin ?? 20,
+    60_000,
+  );
   const responseCache = new SnapshotCache({ maxEntries: 128, ttlMs: 60_000 });
 
   function sendCached(
@@ -199,7 +219,15 @@ export function createApp(config: AppConfig): Hono {
   app.get('/beacon', (c) => {
     const locale = resolveLocale(c.req.query('lang'));
     const baseUrl = resolveBaseUrl(c.req.url, c.req.raw.headers, config.publicBaseUrl);
-    return c.html(renderBeaconPage({ locale, baseUrl, githubRepoUrl }));
+    const ombStats = getOmbStats(db);
+    const ombIssuers = listPublicIssuers(db);
+    return c.html(renderBeaconPage({ locale, baseUrl, githubRepoUrl, ombStats, ombIssuers }));
+  });
+
+  app.get('/beacon/spec', (c) => {
+    const locale = resolveLocale(c.req.query('lang'));
+    const baseUrl = resolveBaseUrl(c.req.url, c.req.raw.headers, config.publicBaseUrl);
+    return c.html(renderBeaconSpecPage({ locale, baseUrl, githubRepoUrl }));
   });
 
   app.get('/updates', (c) => {
@@ -470,6 +498,212 @@ export function createApp(config: AppConfig): Hono {
       .run(orgName, kind, contactEmail, websiteUrl, feedUrl, message, new Date().toISOString());
 
     return c.json({ ok: true, id: Number(result.lastInsertRowid) }, 201);
+  });
+
+  // --- Open Mountain Beacon (OMB) v0.1 Blind Post Office APIs ---
+  app.options('/api/v1/omb/issuers', (c) => {
+    c.header('Access-Control-Allow-Origin', '*');
+    c.header('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    c.header('Access-Control-Allow-Headers', 'Content-Type, If-None-Match');
+    c.header('X-OMB-Spec-Version', OMB_SPEC_VERSION);
+    return c.body(null, 204);
+  });
+  app.options('/api/v1/omb/stats', (c) => {
+    c.header('Access-Control-Allow-Origin', '*');
+    c.header('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    c.header('Access-Control-Allow-Headers', 'Content-Type');
+    c.header('X-OMB-Spec-Version', OMB_SPEC_VERSION);
+    return c.body(null, 204);
+  });
+  app.options('/api/v1/omb/sightings', (c) => {
+    c.header('Access-Control-Allow-Origin', '*');
+    c.header('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    c.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    c.header('X-OMB-Spec-Version', OMB_SPEC_VERSION);
+    return c.body(null, 204);
+  });
+  app.options('/api/v1/omb/issuers/:issuerId/sightings', (c) => {
+    c.header('Access-Control-Allow-Origin', '*');
+    c.header('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    c.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    c.header('X-OMB-Spec-Version', OMB_SPEC_VERSION);
+    return c.body(null, 204);
+  });
+
+  app.get('/api/v1/omb/issuers', (c) => {
+    c.header('Access-Control-Allow-Origin', '*');
+    c.header('Cache-Control', 'public, max-age=300, s-maxage=600');
+    c.header('X-OMB-Spec-Version', OMB_SPEC_VERSION);
+    return c.json({
+      specVersion: OMB_SPEC_VERSION,
+      encScheme: OMB_ENC_SCHEME,
+      ttlHours: OMB_DEFAULT_TTL_HOURS,
+      issuers: listPublicIssuers(db),
+    });
+  });
+
+  app.get('/api/v1/omb/stats', (c) => {
+    c.header('Access-Control-Allow-Origin', '*');
+    c.header('Cache-Control', 'public, max-age=30, s-maxage=60');
+    c.header('X-OMB-Spec-Version', OMB_SPEC_VERSION);
+    return c.json(getOmbStats(db));
+  });
+
+  app.post('/api/v1/omb/sightings', async (c) => {
+    c.header('Access-Control-Allow-Origin', '*');
+    c.header('X-OMB-Spec-Version', OMB_SPEC_VERSION);
+    const token = extractBearer(c.req.raw.headers);
+
+    let reporterSourceId = 'sandbox-anon';
+    let allowOnlySandbox = true;
+
+    if (token) {
+      const tokenHash = sha256Hex(token);
+      const srcRow = db
+        .prepare("SELECT id, status FROM sources WHERE api_key_hash = ? AND status = 'active'")
+        .get(tokenHash) as { id: string; status: string } | undefined;
+      if (srcRow) {
+        reporterSourceId = srcRow.id;
+        allowOnlySandbox = false;
+      } else {
+        const issuerRow = db
+          .prepare("SELECT issuer_id, status FROM omb_issuers WHERE api_key_hash = ? AND status = 'active'")
+          .get(tokenHash) as { issuer_id: string; status: string } | undefined;
+        if (issuerRow) {
+          reporterSourceId = `issuer:${issuerRow.issuer_id}`;
+          allowOnlySandbox = false;
+        } else {
+          return c.json({ error: 'Invalid contributor or issuer bearer token' }, 401);
+        }
+      }
+    } else {
+      const clientKey = extractClientKey(c.req.raw.headers);
+      if (!checkOmbSandboxLimit(`post:${clientKey}`)) {
+        return c.json({ error: 'Rate limit exceeded for sandbox submission' }, 429);
+      }
+    }
+
+    let body: { sightings?: OmbSightingInput[] };
+    try {
+      body = (await c.req.json()) as { sightings?: OmbSightingInput[] };
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+
+    if (!Array.isArray(body.sightings) || body.sightings.length === 0) {
+      return c.json({ error: 'sightings array is required' }, 400);
+    }
+
+    const result = ingestOmbSightings(db, reporterSourceId, body.sightings, {
+      allowOnlySandbox,
+    });
+    return c.json(
+      {
+        ok: true,
+        specVersion: OMB_SPEC_VERSION,
+        reporterSourceId,
+        ...result,
+      },
+      result.accepted > 0 || result.deduped > 0 ? 202 : 400,
+    );
+  });
+
+  app.get('/api/v1/omb/issuers/:issuerId/sightings', (c) => {
+    c.header('Access-Control-Allow-Origin', '*');
+    c.header('Cache-Control', 'no-store');
+    c.header('X-OMB-Spec-Version', OMB_SPEC_VERSION);
+    const issuerId = normalizeIssuerId(c.req.param('issuerId'));
+    if (!issuerId) {
+      return c.json({ error: 'Invalid issuerId (expected 4 hex digits 0001..feff)' }, 400);
+    }
+    const issuer = getOmbIssuerRecord(db, issuerId);
+    if (!issuer || issuer.status !== 'active') {
+      return c.json({ error: 'Issuer not found or inactive' }, 404);
+    }
+
+    if (issuer.is_sandbox === 1 && issuerId === OMB_SANDBOX_ISSUER_ID) {
+      const clientKey = extractClientKey(c.req.raw.headers);
+      if (!checkOmbSandboxLimit(`pull:${clientKey}`)) {
+        return c.json({ error: 'Rate limit exceeded for sandbox pull' }, 429);
+      }
+    } else {
+      const token = extractBearer(c.req.raw.headers);
+      if (!token) {
+        return c.json({ error: 'Bearer token required for issuer inbox pull' }, 401);
+      }
+      if (!issuer.api_key_hash || !timingSafeEqualHex(sha256Hex(token), issuer.api_key_hash)) {
+        return c.json({ error: 'Forbidden' }, 403);
+      }
+    }
+
+    const after = Number(c.req.query('after') ?? '0');
+    const limit = Number(c.req.query('limit') ?? '200');
+    const result = pullOmbSightings(db, issuerId, after, limit);
+    return c.json({
+      ok: true,
+      specVersion: OMB_SPEC_VERSION,
+      issuerId,
+      ...result,
+    });
+  });
+
+  app.post('/api/v1/omb/admin/issuers', async (c) => {
+    const configured = adminToken?.trim();
+    if (!configured) {
+      return c.json({ error: 'Admin API disabled (OMS_ADMIN_TOKEN not configured)' }, 503);
+    }
+    const token = extractBearer(c.req.raw.headers);
+    if (!token || !timingSafeEqualHex(sha256Hex(token), sha256Hex(configured))) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+
+    let body: {
+      issuerId?: string;
+      name?: string;
+      websiteUrl?: string;
+      keyId?: string;
+      publicKeyB64?: string;
+      rotateKey?: boolean;
+      status?: 'active' | 'paused';
+    };
+    try {
+      body = (await c.req.json()) as typeof body;
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
+
+    try {
+      const issuerId = normalizeIssuerId(body.issuerId);
+      if (!issuerId || issuerId === OMB_SANDBOX_ISSUER_ID) {
+        return c.json({ error: 'issuerId must be 0002..feff' }, 400);
+      }
+      const existing = getOmbIssuerRecord(db, issuerId);
+      let apiKey: string | undefined;
+      let apiKeyHash: string | null = null;
+      if (!existing || body.rotateKey !== false) {
+        apiKey = generateApiKey('omb_');
+        apiKeyHash = sha256Hex(apiKey);
+      }
+      const issuer = registerOmbIssuer(db, {
+        issuerId,
+        name: body.name ?? '',
+        websiteUrl: body.websiteUrl ?? null,
+        keyId: body.keyId ?? `${issuerId}-k1`,
+        publicKeyB64: body.publicKeyB64 ?? '',
+        apiKeyHash,
+        status: body.status === 'paused' ? 'paused' : 'active',
+      });
+      return c.json(
+        {
+          ok: true,
+          issuer,
+          ...(apiKey ? { apiKey, keyRotated: true } : { keyRotated: false }),
+        },
+        201,
+      );
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : 'Invalid issuer input' }, 400);
+    }
   });
 
   // --- Admin Endpoints (protected by OMS_ADMIN_TOKEN) ---

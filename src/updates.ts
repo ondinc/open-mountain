@@ -13,6 +13,18 @@ export type UpdateItem = {
 
 export const UPDATES: UpdateItem[] = [
   {
+    id: '2026-12-26-omb-v01-live-hub',
+    date: '2026-12-26',
+    tag: 'OMB',
+    titleJa: 'OMB v0.1 技術仕様・E2EE 盲目郵便局ハブ・公開サンドボックス (0001) を公開',
+    titleEn: 'Launched OMB v0.1 spec, E2EE Blind Post Office hub, and public sandbox (0001)',
+    summaryJa:
+      '事業者プレフィックス（2B issuer_id）＋ X25519 / AES-256-GCM の「盲目の郵便局」設計による OMB v0.1 仕様 (/beacon/spec) と稼働ハブ API (/api/v1/omb/*) を公開しました。ハブは位置情報を復号できず 72 時間で自動削除され、IBUKI (0100) が第 1 号参加者として接続します。',
+    summaryEn:
+      'Published the OMB v0.1 draft specification (/beacon/spec) and live Blind Post Office relay APIs (/api/v1/omb/*) with 2-byte issuer prefixes, X25519/AES-256-GCM E2EE, 72h automatic TTL, and unauthenticated public sandbox 0001. IBUKI (0100) connects as the first live issuer.',
+    href: '/beacon/spec',
+  },
+  {
     id: '2026-12-26-global-globe-and-carriers',
     date: '2026-12-26',
     tag: 'OMS',

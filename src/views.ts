@@ -1,4 +1,17 @@
 import {
+  OMB_CHAR_UUID,
+  OMB_DEFAULT_TTL_HOURS,
+  OMB_ENC_SCHEME,
+  OMB_LEGACY_IBUKI_IBEACON_UUID,
+  OMB_SANDBOX_ISSUER_ID,
+  OMB_SANDBOX_KEYPAIR,
+  OMB_SANDBOX_KEY_ID,
+  OMB_SERVICE_UUID,
+  OMB_SPEC_VERSION,
+  type OmbStats,
+  type PublicOmbIssuer,
+} from './omb.js';
+import {
   CARRIER_GROUPS,
   GLOBAL_CARRIERS,
   OMS_DISCLAIMER_EN,
@@ -1545,69 +1558,302 @@ export function renderBeaconPage(params: {
   locale: Locale;
   baseUrl: string;
   githubRepoUrl: string;
+  ombStats: OmbStats;
+  ombIssuers: PublicOmbIssuer[];
 }): string {
-  const { locale, githubRepoUrl } = params;
+  const { locale, githubRepoUrl, ombStats, ombIssuers } = params;
   const q = locale === 'en' ? '?lang=en' : '';
+
+  const issuerRows = ombIssuers
+    .map((issuer) => {
+      const pubShort =
+        issuer.publicKeyB64.length > 22
+          ? `${issuer.publicKeyB64.slice(0, 12)}…${issuer.publicKeyB64.slice(-8)}`
+          : issuer.publicKeyB64;
+      const roleLabel = issuer.isSandbox
+        ? tx(locale, '公開テスト', 'Sandbox')
+        : tx(locale, '参加事業者', 'Issuer');
+      const nameHtml = issuer.websiteUrl
+        ? `<a class="text-link" href="${esc(issuer.websiteUrl)}" target="_blank" rel="noopener noreferrer">${esc(issuer.name)}</a>`
+        : esc(issuer.name);
+      return `<tr>
+        <td><code>0x${esc(issuer.issuerId)}</code></td>
+        <td>${nameHtml}</td>
+        <td>${esc(roleLabel)}</td>
+        <td><code>${esc(issuer.keyId)}</code></td>
+        <td><code>${esc(pubShort)}</code></td>
+      </tr>`;
+    })
+    .join('');
 
   const body = `
     <section>
       <div class="meta-line">
-        <span><span class="status-dot warn"></span>WORKING GROUP DRAFT</span>
+        <span><span class="status-dot live"></span>OMB v${OMB_SPEC_VERSION} DRAFT LIVE</span>
         <span>·</span>
-        <span>DISCUSSION ONLY</span>
+        <span>E2EE BLIND POST OFFICE</span>
+        <span>·</span>
+        <span>${OMB_DEFAULT_TTL_HOURS}H TTL</span>
       </div>
       <h1>Open Mountain Beacon (OMB)</h1>
       <p class="lead">${tx(
         locale,
-        '雪崩ビーコンの 457 kHz 世界標準化にならい、異なるアプリ・機器・固定局のあいだで圏外通過検知を相互に助け合うためのオープン安全規格構想です。',
-        'A working group concept for an interoperable, multi-vendor offline proximity and fixed-station safety beacon protocol — a "digital 457 kHz" for mountain safety.',
+        '雪崩ビーコンの 457 kHz 世界標準化にならい、異なるアプリ・機器・固定局のあいだで圏外すれ違い検知を相互に助け合うためのオープン安全規格です。ハブは中身の位置情報を一切復号できない「盲目の郵便局」として稼働しています。',
+        'An interoperable offline proximity and fixed-station safety beacon protocol — a "digital 457 kHz". The hub operates as a blind post office that cannot decrypt hiker locations.',
       )}</p>
-      <div class="note-line warn">
-        <strong>${tx(locale, 'ステータス', 'Status')}:</strong>
-        ${tx(
-          locale,
-          'OMB は現在、準備会によるドラフト議論段階です。正式な知財（FTO）調査、プライバシー・追跡悪用防止レビュー、および安全評価が完了するまで、本番向けの見守り・中継コードや相互接続ソフトウェアは公開・配布していません。',
-          'OMB is strictly a working group draft. No live safety tracking or relay software is deployed or distributed pending formal patent FTO, privacy/anti-stalking, and safety reviews.',
-        )}
-      </div>
       <div class="actions">
-        <a class="btn btn-primary" href="${esc(githubRepoUrl)}/blob/main/docs/omb-charter-draft.md" target="_blank" rel="noopener noreferrer">${tx(locale, '設立趣意ドラフト', 'Charter Draft')} ↗</a>
-        <a class="btn" href="${esc(githubRepoUrl)}/discussions" target="_blank" rel="noopener noreferrer">${tx(locale, '意見交換', 'Discussions')} ↗</a>
-        <a class="text-link" href="/signal${q}">${tx(locale, '稼働中の電波ハブ (OMS) →', 'Live Signal Hub (OMS) →')}</a>
+        <a class="btn btn-primary" href="/beacon/spec${q}">${tx(locale, 'OMB v0.1 技術仕様・サンドボックス', 'OMB v0.1 Spec & Sandbox')}</a>
+        <a class="btn" href="${esc(githubRepoUrl)}/blob/main/docs/omb-spec-v0.1.md" target="_blank" rel="noopener noreferrer">Markdown ↗</a>
+        <a class="text-link" href="${esc(githubRepoUrl)}/blob/main/docs/omb-charter-draft.md" target="_blank" rel="noopener noreferrer">${tx(locale, '設立趣意ドラフト ↗', 'Charter Draft ↗')}</a>
+      </div>
+    </section>
+
+    <section class="stats-strip">
+      <div class="stat">
+        <span class="stat-label">${tx(locale, '登録 ISSUER', 'ACTIVE ISSUERS')}</span>
+        <span class="stat-value">${ombStats.activeIssuers}</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">${tx(locale, '保管中暗号文', 'QUEUED CIPHERTEXTS')}</span>
+        <span class="stat-value">${ombStats.queuedSightings}</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">${tx(locale, '自動削除 TTL', 'AUTO TTL')}</span>
+        <span class="stat-value">${ombStats.ttlHours}h</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">${tx(locale, 'サンドボックス', 'SANDBOX 0001')}</span>
+        <span class="stat-value">${ombStats.sandboxEnabled ? 'LIVE' : 'OFF'}</span>
       </div>
     </section>
 
     <section class="band">
-      <div class="cols-2">
+      <h2>${tx(locale, '仕組み（盲目の郵便局 / E2EE）', 'How It Works (Blind Post Office)')}</h2>
+      <div class="cols-2" style="margin-top:18px;">
         <div>
-          <h2>${tx(locale, '目指す共通ルール', 'Core Principles')}</h2>
           <ul class="plain-list">
-            <li>${tx(locale, '観測時刻・到着時刻・観測方法・精度を区別し、「未確認」を安否確認済みと誤認させない。', 'Separate observed time, arrival time, method, and accuracy — never conflating silence with safety or distress.')}</li>
-            <li>${tx(locale, '発信・検知協力・共有先選択はすべて Opt-in（初期停止）。同意撤回・期限切れで失効。', 'Opt-in by default for broadcasting, assisting, and recipient selection, with explicit expiration and revocation.')}</li>
-            <li>${tx(locale, '全登山者の軌跡を1か所に集める集中台帳は持たない。', 'No centralized registry tracking all hikers.')}</li>
-            <li>${tx(locale, '発起人に常任議長や拒否権を与えない中立な運営委員会ガバナンス。', 'Neutral steering committee governance with no founder veto or vendor lock-in.')}</li>
+            <li><strong>1. ${tx(locale, '発信（位置なし）', 'Broadcast (No Location)')}:</strong> ${tx(locale, '端末は [ver | flags | issuer_id(2B) | 15分回転EID(8B)] の 12 バイトのみ発信。GPS 座標や軌跡は無線に出しません。', 'Devices broadcast only 12 bytes: [ver | flags | issuer_id(2B) | 15-min rotating EID(8B)]. Never GPS coordinates or trails.')}</li>
+            <li><strong>2. ${tx(locale, '受信・暗号化', 'Observe & Encrypt')}:</strong> ${tx(locale, 'すれ違ったアプリや固定局が issuer_id に対応する公開鍵で単一点目撃 {lat, lon, accuracy, observedAt} を X25519 + AES-256-GCM で暗号化。', 'Passing apps or fixed stations seal single-point sightings directly to the target issuer X25519 public key.')}</li>
+            <li><strong>3. ${tx(locale, 'ハブ一時保管', 'Blind Hub Relay')}:</strong> ${tx(locale, 'openmountain.org は暗号文のみ保管（復号不可）。72 時間後に自動消滅し、全登山者の名簿や軌跡は作りません。', 'openmountain.org stores only opaque ciphertexts and deletes them automatically after 72 hours.')}</li>
+            <li><strong>4. ${tx(locale, '各社 Pull・復号', 'Issuer Pull & Decrypt')}:</strong> ${tx(locale, '各事業者が自社プレフィックス宛てのみ取得して復号し、観測時刻と受信時刻を分けて本人・家族へ表示します。', 'Each issuer pulls only its own prefix, decrypts with its private key, and separates observed time from received time.')}</li>
           </ul>
         </div>
         <div>
-          <h2>${tx(locale, '段階的アプローチ', 'Phased Approach')}</h2>
-          <p class="small">${tx(
-            locale,
-            'まずは低リスクで即時価値のある Open Mountain Signal (OMS) 電波ハブを本番運用し、複数団体での協業実績を作りながら、OMB については専門家レビュー・室内検証・中立準備会の形成を慎重に進めます。',
-            'We start by operating the low-risk, immediately useful Open Mountain Signal (OMS) hub in production, while advancing OMB carefully through specialist legal/safety review, controlled lab validation, and multi-organization governance.',
-          )}</p>
-          <p class="small" style="margin-top:14px;">${tx(
-            locale,
-            '参加希望・コメントは GitHub Discussions または電波ハブの申請フォームからお知らせください。',
-            'To join the working group discussion, reach out via GitHub Discussions or the partner application form on the Signal Hub page.',
-          )}</p>
+          <div class="note-line warn" style="margin-top:0;">
+            <strong>${tx(locale, 'ドラフト運用と境界', 'Draft Notice & Boundaries')}:</strong>
+            ${tx(
+              locale,
+              'OMB v0.1 は相互運用検証・参加準備のための Draft 稼働版です。観測データは過去の近接事実に限られ、現在地・安否・救助を保証しません。正式な運営委員会移管および v1.0 採択に向けて継続的に議論・検証を進めます。',
+              'OMB v0.1 is a live draft for interoperability evaluation. Sightings represent past proximity only and do not guarantee current location, safety, or rescue. Governance transfer and v1.0 stabilization remain open to participating organizations.',
+            )}
+          </div>
+          <p class="small" style="margin-top:14px;">
+            ${tx(
+              locale,
+              '自社の issuer_id（2B）と X25519 公開鍵の登録、または意見交換は GitHub Discussions または電波ハブの参加申請フォームからご連絡ください。',
+              'To register your issuer_id prefix and X25519 public key, reach out via GitHub Discussions or the partner application form on the Signal Hub page.',
+            )}
+          </p>
+          <div class="actions" style="margin-top:16px;">
+            <a class="text-link" href="/signal${q}#apply">${tx(locale, '参加申請・お問い合わせ →', 'Apply to Participate →')}</a>
+          </div>
         </div>
+      </div>
+    </section>
+
+    <section class="band">
+      <h2>${tx(locale, '公開鍵ディレクトリ（/api/v1/omb/issuers）', 'Public Issuer Directory')}</h2>
+      <p class="small">${tx(
+        locale,
+        '受信アプリ・固定局はこの JSON を取得してオフラインキャッシュし、圏外の山中でも即座に E2EE 暗号化できます。',
+        'Observer apps and fixed stations can cache this JSON offline to seal sightings even without cellular coverage.',
+      )}</p>
+      <div class="table-wrap" style="margin-top:16px;">
+        <table>
+          <thead>
+            <tr>
+              <th>issuer_id</th>
+              <th>${tx(locale, '組織 / サービス', 'Organization')}</th>
+              <th>${tx(locale, '種別', 'Kind')}</th>
+              <th>key_id</th>
+              <th>X25519 publicKey</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${issuerRows || `<tr><td colspan="5" class="muted">No active issuers</td></tr>`}
+          </tbody>
+        </table>
       </div>
     </section>
   `;
 
   return layoutShell({
     locale,
-    title: 'Open Mountain Beacon (OMB) Draft — Open Mountain Network',
+    title: 'Open Mountain Beacon (OMB) — Open Mountain Network',
+    active: 'beacon',
+    githubRepoUrl,
+    body,
+  });
+}
+
+export function renderBeaconSpecPage(params: {
+  locale: Locale;
+  baseUrl: string;
+  githubRepoUrl: string;
+}): string {
+  const { locale, baseUrl, githubRepoUrl } = params;
+  const q = locale === 'en' ? '?lang=en' : '';
+
+  const nodeExample = `import crypto from 'node:crypto';
+
+const HUB = '${baseUrl}';
+const ISSUER_ID = '${OMB_SANDBOX_ISSUER_ID}';
+const KEY_ID = '${OMB_SANDBOX_KEY_ID}';
+const PUB_B64 = '${OMB_SANDBOX_KEYPAIR.publicKeyB64}';
+const PRIV_B64 = '${OMB_SANDBOX_KEYPAIR.privateKeyB64}'; // public sandbox only!
+const EID = '0123456789abcdef';
+
+const SPKI = Buffer.from('302a300506032b656e032100', 'hex');
+const PKCS8 = Buffer.from('302e020100300506032b656e04220420', 'hex');
+
+// 1. Encrypt single-point sighting to issuer public key
+const recipientPubRaw = Buffer.from(PUB_B64, 'base64');
+const recipientPub = crypto.createPublicKey({ key: Buffer.concat([SPKI, recipientPubRaw]), format: 'der', type: 'spki' });
+const eph = crypto.generateKeyPairSync('x25519');
+const ephPubRaw = eph.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32);
+const ss = crypto.diffieHellman({ privateKey: eph.privateKey, publicKey: recipientPub });
+const aad = Buffer.from(\`omb-v0.1|\${ISSUER_ID}|\${EID}\`, 'utf8');
+const key = Buffer.from(crypto.hkdfSync('sha256', ss, Buffer.concat([ephPubRaw, recipientPubRaw]), aad, 32));
+const nonce = crypto.randomBytes(12);
+const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce);
+cipher.setAAD(aad);
+const pt = JSON.stringify({ v: 1, lat: 35.0262, lon: 135.7985, accuracyM: 12, observedAtMs: Date.now(), rssi: -70, observerKind: 'sandbox' });
+const ct = Buffer.concat([cipher.update(pt, 'utf8'), cipher.final()]);
+const sealedB64 = Buffer.concat([ephPubRaw, nonce, cipher.getAuthTag(), ct]).toString('base64');
+
+// 2. Submit to blind hub (no auth needed for 0001 sandbox)
+await fetch(\`\${HUB}/api/v1/omb/sightings\`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ sightings: [{ issuerId: ISSUER_ID, eidHex: EID, keyId: KEY_ID, sealedB64 }] }),
+});
+
+// 3. Pull & decrypt with sandbox private key
+const pulled = await fetch(\`\${HUB}/api/v1/omb/issuers/\${ISSUER_ID}/sightings?after=0&limit=10\`).then(r => r.json());
+console.log('pulled count:', pulled.sightings.length);`;
+
+  const body = `
+    <section>
+      <div class="meta-line">
+        <span><span class="status-dot live"></span>SPECIFICATION v${OMB_SPEC_VERSION} DRAFT</span>
+        <span>·</span>
+        <span>${OMB_ENC_SCHEME}</span>
+        <span>·</span>
+        <span>APACHE-2.0</span>
+      </div>
+      <h1>${tx(locale, 'OMB v0.1 技術仕様', 'OMB v0.1 Technical Specification')}</h1>
+      <p class="lead">${tx(
+        locale,
+        'Open Mountain Beacon (OMB) の BLE パケット形式、事業者プレフィックス（issuer_id）、X25519 / AES-256-GCM 盲目リレー暗号、API リファレンス、公開サンドボックス (0001) の検証手順です。',
+        'Wire format, 2-byte issuer prefixes, X25519/AES-256-GCM blind relay encryption, hub HTTP APIs, and public sandbox (0001) quickstart for Open Mountain Beacon v0.1.',
+      )}</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="/beacon${q}">${tx(locale, 'OMB ハブ状況へ', 'Open OMB Hub')}</a>
+        <a class="btn" href="${esc(githubRepoUrl)}/blob/main/docs/omb-spec-v0.1.md" target="_blank" rel="noopener noreferrer">Markdown (GitHub) ↗</a>
+        <a class="text-link" href="/api/v1/omb/issuers">/api/v1/omb/issuers ↗</a>
+      </div>
+    </section>
+
+    <section class="band">
+      <div class="cols-2">
+        <div>
+          <h2>${tx(locale, '1. BLE 識別子・パケット形式', '1. BLE Identifiers & Packet')}</h2>
+          <div class="table-wrap" style="margin-top:12px;">
+            <table>
+              <tbody>
+                <tr><th>Service UUID</th><td><code>${OMB_SERVICE_UUID}</code></td></tr>
+                <tr><th>GATT Char UUID</th><td><code>${OMB_CHAR_UUID}</code></td></tr>
+                <tr><th>Payload (12B)</th><td><code>[0x01, flags, issuer_hi, issuer_lo, eid(8B)]</code></td></tr>
+                <tr><th>LocalName</th><td><code>OMB:&lt;issuer4hex&gt;:&lt;eid16hex&gt;</code></td></tr>
+                <tr><th>Legacy iBeacon</th><td><code>${OMB_LEGACY_IBUKI_IBEACON_UUID}</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="small" style="margin-top:12px;">${tx(
+            locale,
+            '固定ゲートウェイ等の旧型 iBeacon 受信機では、EID 先頭 4 バイト (b0..b3) を専用 Major 範囲 0xC000..0xFFFF に決定論的マッピングして互換発信できます。',
+            'Legacy iBeacon-only gateways can map the first 4 bytes of EID deterministically into Major 0xC000..0xFFFF.',
+          )}</p>
+          <pre><code>major = 0xC000 | (((b0 &amp; 0x3F) &lt;&lt; 8) | b1)
+minor = (b2 &lt;&lt; 8) | b3</code></pre>
+        </div>
+        <div>
+          <h2>${tx(locale, '2. issuer_id プレフィックス割当', '2. Issuer Prefix Allocation')}</h2>
+          <div class="table-wrap" style="margin-top:12px;">
+            <table>
+              <thead>
+                <tr><th>Range</th><th>${tx(locale, '用途', 'Purpose')}</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>0x0000</code></td><td>${tx(locale, '予約（無効）', 'Reserved (invalid)')}</td></tr>
+                <tr><td><code>0x0001</code></td><td>${tx(locale, '公開サンドボックス（無認証テスト可）', 'Public Sandbox (unauthenticated)')}</td></tr>
+                <tr><td><code>0x0002–0x00ff</code></td><td>${tx(locale, '準備会・共同試験用予約', 'Working group reserved')}</td></tr>
+                <tr><td><code>0x0100</code></td><td>IBUKI (OND Inc.)</td></tr>
+                <tr><td><code>0x0101–0xfeff</code></td><td>${tx(locale, '参加アプリ・山小屋・大会・機器', 'Participating issuers')}</td></tr>
+                <tr><td><code>0xff00–0xffff</code></td><td>${tx(locale, 'ローカル実験専用（ハブ非転送）', 'Local-only (never relayed)')}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band">
+      <h2>${tx(locale, '3. E2EE 暗号方式（omb-x25519-aes256gcm-v1）', '3. E2EE Sealing (omb-x25519-aes256gcm-v1)')}</h2>
+      <p class="small">${tx(
+        locale,
+        '外部暗号ライブラリ不要で、Node.js 22+ 標準 node:crypto / Swift CryptoKit / Kotlin で実装可能です。ハブ側は issuer_id と 15 分丸め時刻バケットしか見られず、緯度経度・精度・RSSI・観測者の身元は暗号文内に閉じ込められます。',
+        'Uses standard primitives available in Node.js 22+, Swift CryptoKit, and Kotlin. The hub only sees the issuer prefix and 15-minute rounded bucket; coordinates and metadata stay sealed.',
+      )}</p>
+      <pre><code>1. (ephPriv, ephPub[32]) = X25519.generateKeyPair()
+2. ss  = X25519(ephPriv, issuerPub[32])
+3. aad = UTF8("omb-v0.1|" + issuerIdLowerHex4 + "|" + eidLowerHex16)
+4. key = HKDF-SHA256(ikm=ss, salt=ephPub || issuerPub, info=aad, len=32)
+5. ct, tag[16] = AES-256-GCM(key, nonce[12], aad, JSON_PLAINTEXT)
+6. sealedB64 = base64(ephPub[32] || nonce[12] || tag[16] || ct)</code></pre>
+    </section>
+
+    <section class="band">
+      <h2>${tx(locale, '4. HTTP API リファレンス', '4. HTTP API Reference')}</h2>
+      <div class="table-wrap" style="margin-top:12px;">
+        <table>
+          <thead>
+            <tr><th>Method</th><th>Path</th><th>Auth</th><th>${tx(locale, '内容', 'Description')}</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>GET</code></td><td><code>/api/v1/omb/issuers</code></td><td>Public</td><td>${tx(locale, '公開鍵ディレクトリ JSON', 'Active issuer public key directory')}</td></tr>
+            <tr><td><code>GET</code></td><td><code>/api/v1/omb/stats</code></td><td>Public</td><td>${tx(locale, '匿名稼働統計 JSON', 'Anonymous operational stats')}</td></tr>
+            <tr><td><code>POST</code></td><td><code>/api/v1/omb/sightings</code></td><td>Bearer / 0001 Public</td><td>${tx(locale, 'E2EE 暗号文の投入（最大 200 件）', 'Submit E2EE-sealed sightings (max 200)')}</td></tr>
+            <tr><td><code>GET</code></td><td><code>/api/v1/omb/issuers/:id/sightings</code></td><td>Issuer Bearer / 0001 Public</td><td>${tx(locale, 'カーソル取得 (?after=0&limit=200)', 'Cursor pull (?after=0&limit=200)')}</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="band">
+      <h2>${tx(locale, '5. 公開サンドボックス (0x0001) クイックテスト', '5. Public Sandbox (0x0001) Quickstart')}</h2>
+      <p class="small">${tx(
+        locale,
+        '登録不要で以下の公開テスト鍵ペアを使って、今すぐ暗号化 POST → Pull 取得 → 復号の往復テストを試せます（実利用者の位置情報は絶対に送らないでください）。',
+        'Test end-to-end encrypt → POST → Pull → decrypt immediately with this intentionally public test keypair (never send real hiker locations to 0001).',
+      )}</p>
+      <pre><code>${esc(nodeExample)}</code></pre>
+    </section>
+  `;
+
+  return layoutShell({
+    locale,
+    title: 'OMB v0.1 Technical Specification — Open Mountain Network',
     active: 'beacon',
     githubRepoUrl,
     body,
