@@ -29,9 +29,12 @@ use crate::oms::{
 use crate::store::Store;
 use crate::updates::{render_updates_rss, UPDATES};
 use crate::views::{
-    render_beacon_page, render_beacon_spec_page, render_home_page, render_signal_hub_page,
-    render_signal_spec_page, render_updates_page, Locale,
+    render_beacon_page, render_beacon_spec_page, render_developers_page, render_home_page,
+    render_signal_hub_page, render_signal_spec_page, render_updates_page, Locale,
 };
+
+const OPENAPI_YAML: &str = include_str!("../docs/openapi.yaml");
+const OMB_TEST_VECTORS_JSON: &str = include_str!("../docs/test-vectors/omb-v0.1.json");
 
 const VALID_KINDS: &[&str] = &["app", "hut", "race", "municipality", "community", "federation"];
 
@@ -114,6 +117,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/beacon", get(page_beacon))
         .route("/beacon/spec", get(page_beacon_spec))
         .route("/updates", get(page_updates))
+        .route("/developers", get(page_developers))
+        .route("/openapi.yaml", get(openapi_yaml).options(options_open_data))
+        .route(
+            "/test-vectors/omb-v0.1.json",
+            get(omb_test_vectors_json).options(options_open_data),
+        )
         .route("/feed.xml", get(feed_xml))
         // OMS Public Open Data
         .route(
@@ -489,6 +498,44 @@ async fn page_beacon_spec(
 async fn page_updates(State(state): State<AppState>, Query(q): Query<LangQuery>) -> Response {
     let locale = Locale::from_query(q.lang.as_deref());
     Html(render_updates_page(locale, &state.github_repo_url)).into_response()
+}
+
+async fn page_developers(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<LangQuery>,
+) -> Response {
+    let locale = Locale::from_query(q.lang.as_deref());
+    let base_url = resolve_base_url(&headers, &state);
+    Html(render_developers_page(locale, &base_url, &state.github_repo_url)).into_response()
+}
+
+async fn openapi_yaml() -> Response {
+    let mut res = Response::new(Body::from(OPENAPI_YAML));
+    attach_open_data_cors(res.headers_mut());
+    res.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/yaml; charset=utf-8"),
+    );
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=300, s-maxage=900"),
+    );
+    res
+}
+
+async fn omb_test_vectors_json() -> Response {
+    let mut res = Response::new(Body::from(OMB_TEST_VECTORS_JSON));
+    attach_open_data_cors(res.headers_mut());
+    res.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=300, s-maxage=900"),
+    );
+    res
 }
 
 async fn feed_xml(State(state): State<AppState>, headers: HeaderMap) -> Response {

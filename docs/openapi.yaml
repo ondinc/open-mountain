@@ -1,0 +1,425 @@
+openapi: 3.1.0
+info:
+  title: Open Mountain Network Hub API
+  version: "0.2.0"
+  description: |
+    Neutral, open-source hub APIs for:
+    - **Open Mountain Signal (OMS v0.1)**: Real-world mountain cellular reception mesh (`0.0001°`, CC0-1.0) with ZXY zoom pyramid tiles.
+    - **Open Mountain Beacon (OMB v0.1)**: Off-grid BLE encounter relay ("Blind Post Office") with X25519 + AES-256-GCM end-to-end encryption (`omb-x25519-aes256gcm-v1`, 72h TTL).
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: https://openmountain.org
+    description: Production Open Mountain Network Hub
+tags:
+  - name: OMS Read
+    description: Public CC0-1.0 cellular reception reads (no auth, CORS *)
+  - name: OMS Write
+    description: Contributor ingestion, spot reports, and partner applications
+  - name: OMB v0.1
+    description: Blind Post Office E2EE encounter beacon directory, relay, and cursor pull
+  - name: Meta
+    description: Health, updates, OpenAPI, and conformance test vectors
+
+paths:
+  /healthz:
+    get:
+      tags: [Meta]
+      summary: Service health check
+      responses:
+        "200":
+          description: Service healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  service: { type: string }
+                  runtime: { type: string }
+                  store: { type: string, enum: [postgres, sqlite] }
+                  specVersion: { type: string }
+
+  /api/v1/oms/tiles/{z}/{x}/{y}.geojson:
+    get:
+      tags: [OMS Read]
+      summary: ZXY zoom pyramid cellular reception tile (GeoJSON)
+      description: |
+        Returns pre-aggregated cells for `z <= 12` (`z<=3`: 1.0°, `z<=6`: 0.1°, `z<=9`: 0.01°, `z<=12`: 0.001°)
+        and raw `0.0001°` (~11m × 9m) cells for `z >= 13`. Cached with ETag and gzip.
+      parameters:
+        - name: z
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0, maximum: 16 }
+        - name: x
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0 }
+        - name: y
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0 }
+        - name: carrier
+          in: query
+          schema: { type: string, default: all }
+        - name: minSamples
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 20000, default: 5000 }
+      responses:
+        "200":
+          description: GeoJSON FeatureCollection for the tile
+          content:
+            application/geo+json:
+              schema: { $ref: "#/components/schemas/OmsGeoJson" }
+        "304":
+          description: Not Modified (ETag matched)
+        "400":
+          description: Invalid tile coordinates
+
+  /api/v1/oms/tiles/{z}/{x}/{y}.json:
+    get:
+      tags: [OMS Read]
+      summary: ZXY zoom pyramid cellular reception tile (compact JSON)
+      parameters:
+        - name: z
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0, maximum: 16 }
+        - name: x
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0 }
+        - name: y
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0 }
+        - name: carrier
+          in: query
+          schema: { type: string, default: all }
+        - name: minSamples
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 20000, default: 5000 }
+      responses:
+        "200":
+          description: Compact JSON tile payload
+        "400":
+          description: Invalid tile coordinates
+
+  /api/v1/signal.geojson:
+    get:
+      tags: [OMS Read]
+      summary: Query aggregated cellular cells as GeoJSON
+      parameters:
+        - name: carrier
+          in: query
+          schema: { type: string, default: all }
+        - name: bbox
+          in: query
+          description: minLon,minLat,maxLon,maxLat
+          schema: { type: string }
+        - name: minSamples
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 1 }
+        - name: source
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50000, default: 10000 }
+        - name: download
+          in: query
+          schema: { type: string, enum: ["1"] }
+      responses:
+        "200":
+          description: GeoJSON FeatureCollection
+          content:
+            application/geo+json:
+              schema: { $ref: "#/components/schemas/OmsGeoJson" }
+
+  /api/v1/signal.ndjson:
+    get:
+      tags: [OMS Read]
+      summary: Export aggregated cellular cells as NDJSON (supports constant-memory streaming)
+      parameters:
+        - name: carrier
+          in: query
+          schema: { type: string, default: all }
+        - name: bbox
+          in: query
+          schema: { type: string }
+        - name: minSamples
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 1 }
+        - name: source
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50000, default: 10000 }
+        - name: stream
+          in: query
+          description: Set to `1` for constant-memory streaming NDJSON output
+          schema: { type: string, enum: ["1"] }
+      responses:
+        "200":
+          description: Newline-delimited JSON cells
+          content:
+            application/x-ndjson:
+              schema: { type: string }
+
+  /api/v1/stats:
+    get:
+      tags: [OMS Read]
+      summary: Hub cellular statistics (SQL aggregated)
+      responses:
+        "200":
+          description: Hub summary statistics
+
+  /api/v1/contributors:
+    get:
+      tags: [OMS Read]
+      summary: Active contributing sources
+      responses:
+        "200":
+          description: List of active contributors
+
+  /api/v1/updates:
+    get:
+      tags: [Meta]
+      summary: Changelog entries
+      responses:
+        "200":
+          description: Changelog JSON
+
+  /api/v1/signal/ingest:
+    post:
+      tags: [OMS Write]
+      summary: Push raw samples or pre-aggregated anonymous cell deltas
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                samples:
+                  type: array
+                  items: { $ref: "#/components/schemas/SignalSampleInput" }
+                cells:
+                  type: array
+                  items: { $ref: "#/components/schemas/SignalCellDeltaInput" }
+      responses:
+        "200":
+          description: Ingest accepted and queued via group-commit batcher
+        "400":
+          description: Invalid payload
+        "401":
+          description: Missing or invalid contributor bearer key
+        "403":
+          description: Contributor source is paused
+
+  /api/v1/signal/spot-report:
+    post:
+      tags: [OMS Write]
+      summary: Submit a single anonymous manual spot report (rate limited)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lat, lon, status]
+              properties:
+                lat: { type: number, minimum: -90, maximum: 90 }
+                lon: { type: number, minimum: -180, maximum: 180 }
+                carrier: { type: string }
+                status: { type: string, enum: [good, weak, offline] }
+                radio: { type: string, enum: [5g, lte, 3g, none, unknown] }
+      responses:
+        "200":
+          description: Spot report accepted
+        "400":
+          description: Invalid coordinates or status
+        "429":
+          description: Rate limit exceeded
+
+  /api/v1/contributors/apply:
+    post:
+      tags: [OMS Write]
+      summary: Apply to participate as a data partner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orgName, contactEmail]
+              properties:
+                orgName: { type: string }
+                kind: { type: string, enum: [app, hut, race, municipality, community, federation] }
+                contactEmail: { type: string, format: email }
+                websiteUrl: { type: string, format: uri }
+                feedUrl: { type: string, format: uri }
+                message: { type: string }
+      responses:
+        "201":
+          description: Application stored
+
+  /api/v1/omb/issuers:
+    get:
+      tags: [OMB v0.1]
+      summary: Active OMB issuer public key directory (cache offline for E2EE sealing)
+      responses:
+        "200":
+          description: Active issuers and X25519 public keys
+
+  /api/v1/omb/stats:
+    get:
+      tags: [OMB v0.1]
+      summary: Anonymous OMB Blind Post Office operational statistics
+      responses:
+        "200":
+          description: OMB hub stats
+
+  /api/v1/omb/sightings:
+    post:
+      tags: [OMB v0.1]
+      summary: Submit E2EE-sealed encounter sightings (max 200 per request)
+      description: |
+        Unauthenticated submissions are allowed **only** for public sandbox issuer `0001`.
+        Authenticated contributors or issuers may relay sightings for any active issuer (`0001..feff`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sightings]
+              properties:
+                sightings:
+                  type: array
+                  maxItems: 200
+                  items: { $ref: "#/components/schemas/OmbSightingInput" }
+      responses:
+        "202":
+          description: Sightings accepted/deduped
+        "400":
+          description: All sightings rejected
+        "401":
+          description: Invalid bearer token
+        "429":
+          description: Sandbox rate limit exceeded
+
+  /api/v1/omb/issuers/{issuerId}/sightings:
+    get:
+      tags: [OMB v0.1]
+      summary: Cursor-pull E2EE sightings addressed to an issuer prefix
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: issuerId
+          in: path
+          required: true
+          description: 4-hex-digit issuer prefix (`0001` sandbox is public)
+          schema: { type: string, pattern: "^[0-9a-f]{4}$" }
+        - name: after
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 200 }
+      responses:
+        "200":
+          description: Encrypted sightings page and nextCursor
+        "401":
+          description: Bearer token required
+        "403":
+          description: Forbidden
+        "404":
+          description: Issuer not found or inactive
+
+  /openapi.yaml:
+    get:
+      tags: [Meta]
+      summary: Download this OpenAPI 3.1 specification
+      responses:
+        "200":
+          description: OpenAPI YAML document
+
+  /test-vectors/omb-v0.1.json:
+    get:
+      tags: [Meta]
+      summary: Official cross-language OMB/OMS conformance test vectors
+      responses:
+        "200":
+          description: Conformance test vectors JSON
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    SignalSampleInput:
+      type: object
+      required: [lat, lon, reachable]
+      properties:
+        lat: { type: number }
+        lon: { type: number }
+        reachable: { type: boolean }
+        timestampMs: { type: number }
+        observedDate: { type: string }
+        carrier: { type: string }
+        radio: { type: string, enum: [5g, lte, 3g, none, unknown] }
+        dbm: { type: number, minimum: -140, maximum: -44 }
+        level: { type: number, minimum: 0, maximum: 4 }
+        rttMs: { type: number, minimum: 0, maximum: 60000 }
+    SignalCellDeltaInput:
+      type: object
+      required: [latIdx, lonIdx, carrier, sampleCount, reachableCount]
+      properties:
+        latIdx: { type: integer }
+        lonIdx: { type: integer }
+        carrier: { type: string }
+        sampleCount: { type: integer, minimum: 1 }
+        reachableCount: { type: integer, minimum: 0 }
+        offlineCount: { type: integer, minimum: 0 }
+        dbmSum: { type: integer }
+        dbmCount: { type: integer }
+        levelSum: { type: integer }
+        levelCount: { type: integer }
+        rttMsSum: { type: integer }
+        rttCount: { type: integer }
+        radio5gCount: { type: integer }
+        radioLteCount: { type: integer }
+        radio3gCount: { type: integer }
+        lastObservedDate: { type: string }
+    OmbSightingInput:
+      type: object
+      required: [issuerId, eidHex, sealedB64]
+      properties:
+        issuerId: { type: string, pattern: "^[0-9a-f]{4}$" }
+        eidHex: { type: string }
+        keyId: { type: string }
+        encScheme: { type: string, default: omb-x25519-aes256gcm-v1 }
+        sealedB64: { type: string, description: "base64(ephPub[32] || nonce[12] || tag[16] || ciphertext)" }
+        observedBucket: { type: string, format: date-time }
+    OmsGeoJson:
+      type: object
+      properties:
+        type: { type: string, const: FeatureCollection }
+        specVersion: { type: string }
+        license: { type: string }
+        gridDegrees: { type: number }
+        summary: { type: object }
+        features: { type: array, items: { type: object } }

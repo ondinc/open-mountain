@@ -1,0 +1,57 @@
+{
+  "specVersion": "0.1",
+  "description": "Shared cross-language conformance test vectors for Open Mountain Signal (OMS v0.1) and Open Mountain Beacon (OMB v0.1). Verified by Rust, Swift (CryptoKit), and Node.js (node:crypto).",
+  "ombSandbox": {
+    "issuerId": "0001",
+    "keyId": "sandbox-k1",
+    "encScheme": "omb-x25519-aes256gcm-v1",
+    "publicKeyB64": "2dFAcml9VP1lgY5FkP/HjhWTx7kFujXk3eGdP6pQO2I=",
+    "privateKeyB64": "8C/sCzQSy9/+IfC8goUBglIq4vlYPFNYJsh2nuaj0XE=",
+    "warning": "Intentionally public test-only keypair for issuer 0x0001. NEVER use for real hiker locations."
+  },
+  "ombE2ee": {
+    "issuerId": "0001",
+    "eidHex": "0123456789abcdef",
+    "aad": "omb-v0.1|0001|0123456789abcdef",
+    "wireLayout": "ephPub(32) || nonce(12) || tag(16) || ciphertext",
+    "sealedB64": "jOPnUTovnnjYYJyeVp8VseiOxXJNOE1l/qLzISQ4kStwBuGqVD/GI6fPKGF+1ewPS4mrMu0rIAmtWw0rgfpfNBeYiitGy7yqcCWi6V4KdiSrTWYg3PY8dV7AhnwA4+HiR2mfTSoGB+cmXt/RvrbT65L0PdGG9/UdeDz8oWDDFWfNgCfQHRbEFO2HhHX5sVhFeF4S5temThEbecAp/0RpG4KK1d941oKu5sDgFAxG9II=",
+    "expectedPlaintext": {
+      "v": 1,
+      "lat": 35.0262,
+      "lon": 135.7985,
+      "accuracyM": 11,
+      "observedAtMs": 1766740000000,
+      "rssi": -68,
+      "observerKind": "sandbox"
+    }
+  },
+  "ombBlePackets": [
+    {
+      "version": 1,
+      "flags": 0,
+      "issuerId": "0100",
+      "eidHex": "0123456789abcdef",
+      "payloadHex": "010001000123456789abcdef",
+      "localName": "OMB:0100:0123456789abcdef",
+      "serviceUuid": "4f4d4201-4f4d-4e00-8000-000000000001",
+      "characteristicUuid": "4f4d4201-4f4d-4e00-8000-000000000002",
+      "kyoceraMajor": 49443,
+      "kyoceraMinor": 17767
+    }
+  ],
+  "omsGrid": {
+    "scale": 10000,
+    "gridDegrees": 0.0001,
+    "quantize": [
+      { "lat": 35.0221, "lon": 135.7964, "latIdx": 350221, "lonIdx": 1357964, "id": "oms:350221:1357964" },
+      { "lat": -50.9423, "lon": -73.4068, "latIdx": -509423, "lonIdx": -734068, "id": "oms:-509423:-734068" }
+    ],
+    "carriers": [
+      { "input": "44010", "expected": "docomo" },
+      { "input": "Austria Telecom", "expected": "unknown" },
+      { "input": "22801", "expected": "ch-swisscom" },
+      { "input": "73001", "expected": "mccmnc:73001" },
+      { "input": "cl-entel", "expected": "cl-entel" }
+    ]
+  }
+}

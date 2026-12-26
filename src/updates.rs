@@ -20,6 +20,16 @@ pub struct UpdateItem {
 
 pub const UPDATES: &[UpdateItem] = &[
     UpdateItem {
+        id: "2026-12-26-developer-kit-spm-openapi",
+        date: "2026-12-26",
+        tag: "SDK",
+        title_ja: "開発者向け導入キット（Swift Package / Kotlin / TS / OpenAPI 3.1 / テストベクタ）を公開",
+        title_en: "Released Developer Kit: Swift Package (OpenMountainKit), Kotlin/TS drop-ins, OpenAPI 3.1 & test vectors",
+        summary_ja: "地図アプリ開発者が 5 分〜半日で段階的に組み込める 3 段階ガイド (/developers)、Xcode URL 1 本で入る Swift Package (OpenMountainKit)、Kotlin/TypeScript 単一ファイル実装、MapLibre/Leaflet オーバーレイ例、OpenAPI 3.1 (/openapi.yaml)、言語横断テストベクタ (/test-vectors/omb-v0.1.json) を公開しました。",
+        summary_en: "Published a 3-level onboarding guide (/developers), drop-in Swift Package (OpenMountainKit), Kotlin/TypeScript single-file modules, MapLibre/Leaflet overlay examples, OpenAPI 3.1 (/openapi.yaml), and shared cross-language test vectors (/test-vectors/omb-v0.1.json).",
+        href: Some("/developers"),
+    },
+    UpdateItem {
         id: "2026-12-26-rust-pg17-zxy-tiles",
         date: "2026-12-26",
         tag: "HUB",

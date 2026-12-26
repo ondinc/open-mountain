@@ -850,3 +850,87 @@ async fn test_global_carriers_and_omb_hub_roundtrip() {
     .await;
     assert_eq!(sb_pull["sightings"].as_array().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn test_shared_test_vectors_and_developer_endpoints() {
+    let raw = include_str!("../docs/test-vectors/omb-v0.1.json");
+    let vec: Value = serde_json::from_str(raw).unwrap();
+
+    // 1. Validate OMB E2EE vector
+    let e2ee = &vec["ombE2ee"];
+    let sb = &vec["ombSandbox"];
+    let dec = decrypt_omb_sighting(
+        e2ee["issuerId"].as_str().unwrap(),
+        e2ee["eidHex"].as_str().unwrap(),
+        sb["privateKeyB64"].as_str().unwrap(),
+        sb["publicKeyB64"].as_str().unwrap(),
+        e2ee["sealedB64"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(dec.lat, e2ee["expectedPlaintext"]["lat"].as_f64().unwrap());
+    assert_eq!(dec.lon, e2ee["expectedPlaintext"]["lon"].as_f64().unwrap());
+
+    // 2. Validate BLE & Kyocera vectors
+    for item in vec["ombBlePackets"].as_array().unwrap() {
+        let eid = item["eidHex"].as_str().unwrap();
+        let (major, minor, _, _) = derive_kyocera_app_ibeacon(eid).unwrap();
+        assert_eq!(major as u64, item["kyoceraMajor"].as_u64().unwrap());
+        assert_eq!(minor as u64, item["kyoceraMinor"].as_u64().unwrap());
+    }
+
+    // 3. Validate OMS grid & carrier vectors
+    for q in vec["omsGrid"]["quantize"].as_array().unwrap() {
+        let (lat_idx, lon_idx) = open_mountain_hub::oms::quantize_grid(
+            q["lat"].as_f64().unwrap(),
+            q["lon"].as_f64().unwrap(),
+        );
+        assert_eq!(lat_idx as i64, q["latIdx"].as_i64().unwrap());
+        assert_eq!(lon_idx as i64, q["lonIdx"].as_i64().unwrap());
+    }
+    for c in vec["omsGrid"]["carriers"].as_array().unwrap() {
+        assert_eq!(
+            normalize_carrier(c["input"].as_str()),
+            c["expected"].as_str().unwrap()
+        );
+    }
+
+    // 4. Verify live HTTP routes for /developers, /openapi.yaml, and /test-vectors/omb-v0.1.json
+    let (app, _, _) = make_test_app(empty_seeds()).await;
+    for path in ["/developers", "/developers?lang=en"] {
+        let res = app
+            .clone()
+            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "expected 200 for {path}");
+        let html = String::from_utf8(body_bytes(res).await.to_vec()).unwrap();
+        assert!(html.contains("OpenMountainKit"));
+        assert!(html.contains("/openapi.yaml"));
+        assert!(html.contains("/test-vectors/omb-v0.1.json"));
+    }
+
+    let oa = app
+        .clone()
+        .oneshot(Request::builder().uri("/openapi.yaml").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(oa.status(), StatusCode::OK);
+    assert_eq!(oa.headers().get("access-control-allow-origin").unwrap(), "*");
+    let oa_text = String::from_utf8(body_bytes(oa).await.to_vec()).unwrap();
+    assert!(oa_text.contains("openapi: 3.1.0"));
+    assert!(oa_text.contains("/api/v1/oms/tiles/{z}/{x}/{y}.geojson"));
+
+    let tv = app
+        .oneshot(
+            Request::builder()
+                .uri("/test-vectors/omb-v0.1.json")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(tv.status(), StatusCode::OK);
+    assert_eq!(tv.headers().get("access-control-allow-origin").unwrap(), "*");
+    let tv_json = body_json(tv).await;
+    assert_eq!(tv_json["specVersion"], "0.1");
+}

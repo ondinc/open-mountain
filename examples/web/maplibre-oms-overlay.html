@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OMS MapLibre GL JS Overlay Example</title>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css" />
+  <script src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
+  <style>
+    html, body, #map { margin: 0; height: 100%; font-family: system-ui, sans-serif; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <script>
+    const OMS_HUB = 'https://openmountain.org';
+    const map = new maplibregl.Map({
+      container: 'map',
+      style: 'https://tiles.openfreemap.org/styles/liberty',
+      center: [135.7964, 35.0221], // Mt. Daimonji, Kyoto
+      zoom: 12,
+    });
+
+    const lonToX = (lon, z) => Math.floor(((lon + 180) / 360) * (2 ** z));
+    const latToY = (lat, z) => {
+      const r = (Math.max(-85.0511, Math.min(85.0511, lat)) * Math.PI) / 180;
+      return Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * (2 ** z));
+    };
+
+    async function loadTiles() {
+      const z = Math.min(13, Math.max(5, Math.round(map.getZoom())));
+      const b = map.getBounds();
+      const n = 2 ** z;
+      const urls = [];
+      for (let x = Math.max(0, lonToX(b.getWest(), z)); x <= Math.min(n - 1, lonToX(b.getEast(), z)); x++) {
+        for (let y = Math.max(0, latToY(b.getNorth(), z)); y <= Math.min(n - 1, latToY(b.getSouth(), z)); y++) {
+          urls.push(`${OMS_HUB}/api/v1/oms/tiles/${z}/${x}/${y}.geojson?carrier=all`);
+        }
+      }
+      const pages = await Promise.all(urls.slice(0, 16).map((u) => fetch(u).then((r) => r.json()).catch(() => null)));
+      const seen = new Set();
+      const features = [];
+      for (const page of pages) {
+        for (const f of page?.features ?? []) {
+          const id = f.properties?.id;
+          if (id && seen.has(id)) continue;
+          if (id) seen.add(id);
+          features.push(f);
+        }
+      }
+      map.getSource('oms')?.setData({ type: 'FeatureCollection', features });
+    }
+
+    map.on('load', () => {
+      map.addSource('oms', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({
+        id: 'oms-points',
+        type: 'circle',
+        source: 'oms',
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, 4, 13, 8],
+          'circle-color': ['match', ['get', 'status'], 'good', '#16a34a', 'weak', '#d97706', 'offline', '#dc2626', '#737373'],
+          'circle-opacity': 0.85,
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 1,
+        },
+      });
+      map.on('click', 'oms-points', (e) => {
+        const p = e.features?.[0]?.properties ?? {};
+        new maplibregl.Popup()
+          .setLngLat(e.lngLat)
+          .setHTML(`<strong>${p.id}</strong><br/>Status: ${p.status} (${Math.round((p.reachableRate ?? 0) * 100)}%)<br/>Samples: ${p.sampleCount}`)
+          .addTo(map);
+      });
+      loadTiles();
+    });
+    map.on('moveend', loadTiles);
+  </script>
+</body>
+</html>

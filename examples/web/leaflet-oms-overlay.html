@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OMS Leaflet Overlay Example</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    html, body, #map { margin: 0; height: 100%; font-family: system-ui, sans-serif; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <script>
+    const OMS_HUB = 'https://openmountain.org';
+    const map = L.map('map').setView([35.0221, 135.7964], 12);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors | OMS CC0-1.0',
+    }).addTo(map);
+
+    const layer = L.layerGroup().addTo(map);
+    const colorFor = (s) => (s === 'good' ? '#16a34a' : s === 'weak' ? '#d97706' : s === 'offline' ? '#dc2626' : '#737373');
+
+    async function loadOms() {
+      const b = map.getBounds();
+      const bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((n) => n.toFixed(4)).join(',');
+      const res = await fetch(`${OMS_HUB}/api/v1/signal.geojson?carrier=all&bbox=${bbox}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      layer.clearLayers();
+      for (const f of data.features ?? []) {
+        const [lon, lat] = f.geometry.coordinates;
+        const p = f.properties;
+        L.circleMarker([lat, lon], {
+          radius: 6,
+          fillColor: colorFor(p.status),
+          color: '#fff',
+          weight: 1,
+          fillOpacity: 0.88,
+        })
+          .bindPopup(`<strong>${p.id}</strong><br/>Status: ${p.status} (${Math.round((p.reachableRate ?? 0) * 100)}%)<br/>Samples: ${p.sampleCount}`)
+          .addTo(layer);
+      }
+    }
+
+    map.on('moveend', loadOms);
+    loadOms();
+  </script>
+</body>
+</html>

@@ -97,6 +97,7 @@ fn layout_shell(
         "home" => "/",
         "signal" => "/signal",
         "beacon" => "/beacon",
+        "developers" => "/developers",
         _ => "/updates",
     };
     let desc = tx(
@@ -130,6 +131,7 @@ fn layout_shell(
         <a href="/{q}" class="{c_home}">{t_home}</a>
         <a href="/signal{q}" class="{c_signal}">{t_signal}</a>
         <a href="/beacon{q}" class="{c_beacon}">{t_beacon}</a>
+        <a href="/developers{q}" class="{c_dev}">{t_dev}</a>
         <a href="/updates{q}" class="{c_updates}">{t_updates}</a>
         <a href="{gh}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
         <div class="nav-utils">
@@ -160,10 +162,12 @@ fn layout_shell(
         c_home = cls("home"),
         c_signal = cls("signal"),
         c_beacon = cls("beacon"),
+        c_dev = cls("developers"),
         c_updates = cls("updates"),
         t_home = tx(locale, "概要", "Overview"),
         t_signal = tx(locale, "電波ハブ", "Signal"),
         t_beacon = tx(locale, "ビーコン", "Beacon"),
+        t_dev = tx(locale, "開発者向け", "Developers"),
         t_updates = tx(locale, "更新情報", "Updates"),
         gh = esc(github_repo_url),
         t_code = tx(locale, "コード", "Code"),
@@ -222,6 +226,7 @@ pub fn render_home_page(locale: Locale, github_repo_url: &str, stats: &HubStats)
       <div class="actions">
         <a class="btn btn-primary" href="/signal{q}">{btn_signal}</a>
         <a class="btn" href="/beacon{q}">{btn_beacon}</a>
+        <a class="btn" href="/developers{q}">{btn_dev}</a>
         <a class="text-link" href="{gh}" target="_blank" rel="noopener noreferrer">{btn_src} ↗</a>
       </div>
     </section>
@@ -299,6 +304,7 @@ pub fn render_home_page(locale: Locale, github_repo_url: &str, stats: &HubStats)
         ),
         btn_signal = tx(locale, "電波マップ・ハブを開く", "Open Signal Hub"),
         btn_beacon = tx(locale, "すれ違い通信 (OMB)", "Beacon Hub (OMB)"),
+        btn_dev = tx(locale, "開発者向け", "Developers"),
         btn_src = tx(locale, "ソースコード", "Source code"),
         gh = esc(github_repo_url),
         cells = fmt_num(stats.total_cells),
@@ -1035,6 +1041,147 @@ minor = (b2 &lt;&lt; 8) | b3</code></pre>
         locale,
         "OMB v0.1 Technical Specification — Open Mountain Network",
         "beacon",
+        github_repo_url,
+        "",
+        "",
+        &body,
+    )
+}
+
+pub fn render_developers_page(locale: Locale, base_url: &str, github_repo_url: &str) -> String {
+    let q = locale.q();
+    let tile_snippet = format!(
+        r#"// Level 1: 5-minute read-only overlay (no auth, CC0-1.0, CORS *)
+const res = await fetch('{base_url}/api/v1/oms/tiles/13/7186/3244.geojson?carrier=all');
+const geojson = await res.json();
+map.addSource('oms', {{ type: 'geojson', data: geojson }});"#
+    );
+    let spm_snippet = format!(
+        r#"// Xcode -> File -> Add Package Dependencies:
+// {github_repo_url}
+import OpenMountainKit
+
+let client = OpenMountainClient()
+let issuers = try await client.fetchOmbIssuers()
+let sealed = try OmbCrypto.encryptSighting(
+    issuerId: "0001",
+    eidHex: "0123456789abcdef",
+    recipientPublicKeyB64: OmbCrypto.sandboxPublicKeyB64,
+    payload: OmbPlaintextPayload(lat: 35.0262, lon: 135.7985, observedAtMs: 1766740000000)
+)"#
+    );
+
+    let body = format!(
+        r#"<section>
+      <div class="meta-line">
+        <span><span class="status-dot live"></span>DEVELOPER KIT v0.2</span>
+        <span>·</span>
+        <span>APACHE-2.0</span>
+        <span>·</span>
+        <span>ZERO LOCK-IN</span>
+      </div>
+      <h1>{h1}</h1>
+      <p class="lead">{lead}</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="/openapi.yaml">OpenAPI 3.1 (YAML)</a>
+        <a class="btn" href="/test-vectors/omb-v0.1.json">Test Vectors (JSON)</a>
+        <a class="text-link" href="{gh}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </div>
+    </section>
+
+    <section class="band" style="border-top:0; margin-top:44px; padding-top:0;">
+      <div class="cols-3">
+        <div class="col-item">
+          <div class="col-index"><span>LEVEL 1</span><span class="col-status"><span class="status-dot live"></span>5 MIN · NO AUTH</span></div>
+          <h3>{l1_h}</h3>
+          <p class="small">{l1_p}</p>
+          <div class="col-foot"><a href="{gh}/tree/main/examples/web" target="_blank" rel="noopener noreferrer">examples/web ↗</a></div>
+        </div>
+        <div class="col-item">
+          <div class="col-index"><span>LEVEL 2</span><span class="col-status"><span class="status-dot live"></span>30 MIN · API KEY</span></div>
+          <h3>{l2_h}</h3>
+          <p class="small">{l2_p}</p>
+          <div class="col-foot"><a href="/signal{q}#apply">{l2_cta}</a></div>
+        </div>
+        <div class="col-item">
+          <div class="col-index"><span>LEVEL 3</span><span class="col-status"><span class="status-dot live"></span>OMB v0.1 · E2EE</span></div>
+          <h3>{l3_h}</h3>
+          <p class="small">{l3_p}</p>
+          <div class="col-foot"><a href="/beacon/spec{q}">{l3_cta}</a></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band">
+      <h2>{pkg_h}</h2>
+      <div class="table-wrap" style="margin-top:12px;">
+        <table>
+          <thead><tr><th>Platform</th><th>Path / Install</th><th>{th_inc}</th></tr></thead>
+          <tbody>
+            <tr><td><strong>iOS / macOS (SPM)</strong></td><td class="mono"><a href="{gh}/blob/main/Package.swift" target="_blank" rel="noopener noreferrer">OpenMountainKit ↗</a></td><td>CryptoKit E2EE, BLE 12B, OmsGrid, NWPathMonitor, HTTP</td></tr>
+            <tr><td><strong>Android / Kotlin</strong></td><td class="mono"><a href="{gh}/tree/main/sdk/kotlin" target="_blank" rel="noopener noreferrer">sdk/kotlin ↗</a></td><td>OmbPacket.kt, OmbCrypto.kt, OmsGrid.kt</td></tr>
+            <tr><td><strong>TypeScript / Node</strong></td><td class="mono"><a href="{gh}/tree/main/sdk/typescript" target="_blank" rel="noopener noreferrer">sdk/typescript ↗</a></td><td>open-mountain.ts, verify-vectors.mjs</td></tr>
+            <tr><td><strong>React Native / Expo</strong></td><td class="mono"><a href="{gh}/tree/main/packages/oms-expo-signal" target="_blank" rel="noopener noreferrer">packages/oms-expo-signal ↗</a></td><td>{expo_desc}</td></tr>
+            <tr><td><strong>Web (MapLibre / Leaflet)</strong></td><td class="mono"><a href="{gh}/tree/main/examples/web" target="_blank" rel="noopener noreferrer">examples/web ↗</a></td><td>ZXY tile &amp; bbox GeoJSON overlays</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="band">
+      <div class="cols-2">
+        <div>
+          <h2>Level 1 · {snip1_h}</h2>
+          <pre><code>{tile_snippet}</code></pre>
+        </div>
+        <div>
+          <h2>Swift Package · OpenMountainKit</h2>
+          <pre><code>{spm_snippet}</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="band">
+      <h2>{spec_h}</h2>
+      <ul class="plain-list">
+        <li><a href="/openapi.yaml"><code>/openapi.yaml</code></a> — {d_openapi}</li>
+        <li><a href="/test-vectors/omb-v0.1.json"><code>/test-vectors/omb-v0.1.json</code></a> — {d_vec}</li>
+        <li><a href="/signal/spec{q}"><code>/signal/spec</code></a> — {d_oms}</li>
+        <li><a href="/beacon/spec{q}"><code>/beacon/spec</code></a> — {d_omb}</li>
+      </ul>
+    </section>"#,
+        h1 = tx(locale, "開発者向け導入ガイド", "Developer Integration Guide"),
+        lead = tx(
+            locale,
+            "重厚なブラックボックス SDK ではなく、透明性の高いコピペ可能な単一ファイル実装・Swift Package・OpenAPI 3.1・公式テストベクタで、5 分から段階的に組み込めます。",
+            "Instead of a heavy black-box SDK, Open Mountain Network ships transparent single-file drop-ins, a zero-dependency Swift Package, OpenAPI 3.1, and shared conformance test vectors.",
+        ),
+        gh = esc(github_repo_url),
+        l1_h = tx(locale, "電波マップを表示する", "Display OMS Signal Map"),
+        l1_p = tx(locale, "認証不要・CC0-1.0。ZXY タイル API を重ねるだけで MapLibre / Leaflet の地図上に実測電波を表示できます。", "No auth, CC0-1.0. Overlay live cellular reception tiles onto MapLibre or Leaflet in minutes."),
+        l2_h = tx(locale, "電波データを還元する", "Contribute OMS Telemetry"),
+        l2_p = tx(locale, "発着 200m 除外・1 セル最大 3 件キャップの匿名セル差分を API キーで Push 送信し、全員の地図を改善します。", "Push anonymized 0.0001° cell deltas (200m trim, max 3/cell) using a contributor API key."),
+        l2_cta = tx(locale, "API キー申請へ →", "Request API key →"),
+        l3_h = tx(locale, "すれ違い通信 (OMB) 連携", "Relay & Issue OMB Beacons"),
+        l3_p = tx(locale, "まずは他社ビーコンの受信・E2EE 送信から参加でき、慣れたら自社 issuer_id を登録して双方向化できます。", "Start as a zero-key E2EE relay or register your own 2-byte issuer_id prefix for bidirectional discovery."),
+        l3_cta = tx(locale, "OMB 仕様を見る →", "Read OMB spec →"),
+        pkg_h = tx(locale, "公式パッケージ & コピペ実装", "Packages & Drop-In Implementations"),
+        th_inc = tx(locale, "内容", "Included"),
+        expo_desc = tx(locale, "READ_PHONE_STATE 不要の Android/iOS 電波計測", "READ_PHONE_STATE-free Android/iOS signal capture"),
+        snip1_h = tx(locale, "5 分オーバーレイ", "5-Minute Overlay"),
+        tile_snippet = esc(&tile_snippet),
+        spm_snippet = esc(&spm_snippet),
+        spec_h = tx(locale, "機械可読な仕様・テストベクタ", "Machine-Readable Specs & Test Vectors"),
+        d_openapi = tx(locale, "全公開 API の OpenAPI 3.1.0 定義（クライアント自動生成可）", "OpenAPI 3.1.0 schema for code generation"),
+        d_vec = tx(locale, "Rust / Swift / TypeScript で共通検証済みの E2EE・BLE・グリッド公式テストベクタ", "Shared E2EE, BLE, and grid conformance vectors verified across Rust, Swift, and TypeScript"),
+        d_oms = tx(locale, "OMS v0.1 技術仕様・プライバシー 4 重ガード", "OMS v0.1 technical reference & 4-layer privacy safeguards"),
+        d_omb = tx(locale, "OMB v0.1 BLE 形式・E2EE 暗号仕様・公開サンドボックス (0x0001)", "OMB v0.1 wire format, E2EE spec & public sandbox (0x0001)"),
+    );
+
+    layout_shell(
+        locale,
+        "Developers — Open Mountain Network",
+        "developers",
         github_repo_url,
         "",
         "",

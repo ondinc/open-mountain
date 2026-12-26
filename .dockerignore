@@ -1,10 +1,13 @@
 target
+.build
+sdk
+examples
+Package.swift
 node_modules
 dist
 .git
 .github
 tests
-docs
 packages
 *.db
 *.db-shm
