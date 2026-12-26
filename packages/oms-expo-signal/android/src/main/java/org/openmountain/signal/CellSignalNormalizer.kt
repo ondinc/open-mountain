@@ -11,14 +11,15 @@ object CellSignalNormalizer {
     }
 
     val name = operatorName?.trim()?.lowercase()?.replace(Regex("[\\s_-]+"), "") ?: ""
-    if (name.isEmpty()) return "unknown"
-    return when {
-      name.contains("docomo") || name.contains("ntt") || name.contains("ahamo") || name.contains("iijmio") -> "docomo"
-      name == "au" || name.contains("kddi") || name.contains("povo") || name.contains("uq") -> "au"
-      name.contains("softbank") || name.contains("ymobile") || name.contains("y!mobile") || name.contains("linemo") -> "softbank"
-      name.contains("rakuten") -> "rakuten"
-      else -> "unknown"
+    if (name.isNotEmpty()) {
+      when {
+        name.contains("docomo") || name.contains("ntt") || name.contains("ahamo") || name.contains("iijmio") -> return "docomo"
+        name == "au" || name.contains("kddi") || name.contains("povo") || name.contains("uq") -> return "au"
+        name.contains("softbank") || name.contains("ymobile") || name.contains("y!mobile") || name.contains("linemo") -> return "softbank"
+        name.contains("rakuten") -> return "rakuten"
+      }
     }
+    return if (code.matches(Regex("^\\d{5,6}$"))) "mccmnc:$code" else "unknown"
   }
 
   fun clampDbm(raw: Int): Int? = if (raw in -140..-44) raw else null

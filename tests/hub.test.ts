@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createApp } from '../src/app.js';
 import { createDatabase } from '../src/db.js';
-import { aggregateRawSamples, assertSafeFederationUrl, sha256Hex } from '../src/oms.js';
+import {
+  aggregateRawSamples,
+  assertSafeFederationUrl,
+  normalizeCarrier,
+  sha256Hex,
+} from '../src/oms.js';
 
 function makeTestEnv() {
   const adminToken = 'test-admin-secret-token';
@@ -278,4 +283,86 @@ test('SSRF protection blocks private/non-https federation feeds and HTML pages r
     }),
   });
   assert.equal(ing.status, 200);
+});
+
+test('global carrier normalization and multi-region GeoJSON filtering', async () => {
+  // Japan backward compatibility
+  assert.equal(normalizeCarrier('44010'), 'docomo');
+  assert.equal(normalizeCarrier('NTT docomo'), 'docomo');
+  assert.equal(normalizeCarrier('44050'), 'au');
+  assert.equal(normalizeCarrier('44020'), 'softbank');
+  assert.equal(normalizeCarrier('44011'), 'rakuten');
+  assert.equal(normalizeCarrier('au'), 'au');
+
+  // Short alias safety ("Austria" must NOT match Japan "au")
+  assert.equal(normalizeCarrier('Austria Telecom'), 'unknown');
+
+  // Global multi-MNC and name normalization
+  assert.equal(normalizeCarrier('311480'), 'us-verizon');
+  assert.equal(normalizeCarrier('Verizon'), 'us-verizon');
+  assert.equal(normalizeCarrier('22801'), 'ch-swisscom');
+  assert.equal(normalizeCarrier('Swisscom'), 'ch-swisscom');
+  assert.equal(normalizeCarrier('20801'), 'fr-orange');
+  assert.equal(normalizeCarrier('42901'), 'np-ntc');
+  assert.equal(normalizeCarrier('Nepal Telecom'), 'np-ntc');
+  assert.equal(normalizeCarrier('50501'), 'au-telstra');
+  assert.equal(normalizeCarrier('Telstra'), 'au-telstra');
+  assert.equal(normalizeCarrier('302-720'), 'ca-rogers');
+
+  // Universal ITU E.212 MCC/MNC fallback & custom regional slugs
+  assert.equal(normalizeCarrier('73001'), 'mccmnc:73001');
+  assert.equal(normalizeCarrier('730-01'), 'mccmnc:73001');
+  assert.equal(normalizeCarrier('mccmnc:65501'), 'mccmnc:65501');
+  assert.equal(normalizeCarrier('cl-entel'), 'cl-entel');
+
+  // Integration: ingest Alps, Andes, and Japan cells and query by global carrier codes
+  const { app, adminToken } = makeTestEnv();
+  const srcRes = await app.request('/api/v1/admin/sources', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+    body: JSON.stringify({ id: 'global-app', name: 'Global App', kind: 'app' }),
+  });
+  const { apiKey } = (await srcRes.json()) as { apiKey: string };
+
+  const ingest = await app.request('/api/v1/signal/ingest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      cells: [
+        { latIdx: 459767, lonIdx: 76586, carrier: '22801', sampleCount: 3, reachableCount: 3 },
+        { latIdx: -509423, lonIdx: -734068, carrier: '73001', sampleCount: 2, reachableCount: 1 },
+        { latIdx: 350221, lonIdx: 1357964, carrier: '44010', sampleCount: 4, reachableCount: 4 },
+      ],
+    }),
+  });
+  assert.equal(ingest.status, 200);
+
+  const allGeo = (await (await app.request('/api/v1/signal.geojson')).json()) as {
+    summary: { totalCells: number; totalSamples: number; byCarrier: Record<string, number> };
+  };
+  assert.equal(allGeo.summary.totalCells, 3);
+  assert.equal(allGeo.summary.totalSamples, 9);
+  assert.equal(allGeo.summary.byCarrier['docomo'], 4);
+  assert.equal(allGeo.summary.byCarrier['ch-swisscom'], 3);
+  assert.equal(allGeo.summary.byCarrier['mccmnc:73001'], 2);
+
+  const alpsGeo = (await (await app.request('/api/v1/signal.geojson?carrier=ch-swisscom')).json()) as {
+    summary: { totalCells: number; totalSamples: number };
+  };
+  assert.equal(alpsGeo.summary.totalCells, 1);
+  assert.equal(alpsGeo.summary.totalSamples, 3);
+
+  const andesGeo = (await (await app.request('/api/v1/signal.geojson?carrier=mccmnc:73001')).json()) as {
+    summary: { totalCells: number; totalSamples: number };
+  };
+  assert.equal(andesGeo.summary.totalCells, 1);
+  assert.equal(andesGeo.summary.totalSamples, 2);
+
+  // Verify /signal HTML serves MapLibre v5 + OpenFreeMap + Globe projection
+  const signalHtml = await (await app.request('/signal')).text();
+  assert.match(signalHtml, /maplibre-gl@5\.24\.2/);
+  assert.match(signalHtml, /tiles\.openfreemap\.org/);
+  assert.match(signalHtml, /GlobeControl/);
+  assert.match(signalHtml, /setProjection/);
+  assert.match(signalHtml, /ch-swisscom/);
 });

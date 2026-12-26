@@ -1,8 +1,11 @@
 import {
+  CARRIER_GROUPS,
+  GLOBAL_CARRIERS,
   OMS_DISCLAIMER_EN,
   OMS_DISCLAIMER_JA,
   OMS_LICENSE,
   OMS_SPEC_VERSION,
+  formatCarrierLabel,
   type ContributorSummary,
 } from './oms.js';
 import { UPDATES, type UpdateItem } from './updates.js';
@@ -12,7 +15,7 @@ export type Locale = 'ja' | 'en';
 export type HubStatsView = {
   totalCells: number;
   totalSamples: number;
-  byCarrier: Record<'docomo' | 'au' | 'softbank' | 'rakuten' | 'unknown', number>;
+  byCarrier: Record<string, number>;
   activeSources: number;
   registeredSources: number;
   lastObservedDate: string | null;
@@ -397,12 +400,19 @@ p:last-child { margin-bottom: 0; }
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+.map-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 14px;
+}
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 18px;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 14px;
+  gap: 16px;
 }
 .chip {
   padding: 8px 0;
@@ -414,6 +424,7 @@ p:last-child { margin-bottom: 0; }
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+  white-space: nowrap;
   transition: color 120ms ease;
 }
 .chip:hover { color: var(--text); }
@@ -422,15 +433,44 @@ p:last-child { margin-bottom: 0; }
   font-weight: 600;
   border-bottom-color: var(--text);
 }
+.map-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0 8px;
+}
+.map-filter-label {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0;
+  white-space: nowrap;
+}
+.map-select {
+  width: auto;
+  min-width: 176px;
+  max-width: 240px;
+  padding: 5px 10px;
+  font-size: 13px;
+}
 #oms-map {
   width: 100%;
-  height: 480px;
+  height: 540px;
   border: 1px solid var(--border);
   border-radius: 2px;
   overflow: hidden;
-  background: var(--surface);
+  background: #eef2f6;
 }
-@media (max-width: 640px) { #oms-map { height: 360px; } }
+html[data-theme="dark"] #oms-map {
+  background: #090b10;
+}
+@media (max-width: 640px) {
+  #oms-map { height: 400px; }
+  .map-filter { width: 100%; justify-content: space-between; }
+  .map-select { flex: 1; max-width: none; }
+}
 .legend {
   display: flex;
   flex-wrap: wrap;
@@ -667,6 +707,7 @@ document.getElementById('theme-toggle')?.addEventListener('click',function(){
   r.dataset.theme=next;
   this.textContent=next==='dark'?'LIGHT':'DARK';
   try{localStorage.setItem('omn-theme',next);}catch(e){}
+  window.dispatchEvent(new CustomEvent('omn-theme-change',{detail:{theme:next}}));
 });
 (function(){
   var b=document.getElementById('theme-toggle');
@@ -959,10 +1000,55 @@ export function renderSignalHubPage(params: {
     )
     .join('');
 
+  const catalogCodes = new Set(GLOBAL_CARRIERS.map((c) => c.code));
+  const observedEntries = Object.entries(stats.byCarrier ?? {})
+    .filter(([, count]) => count > 0)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const extraObservedCodes = observedEntries
+    .map(([code]) => code)
+    .filter((code) => code !== 'unknown' && !catalogCodes.has(code));
+
+  const renderCarrierOptGroups = (includeUnknown: boolean) => {
+    const groups = CARRIER_GROUPS.map(
+      (g) =>
+        `<optgroup label="${esc(tx(locale, g.labelJa, g.labelEn))}">${g.carriers
+          .map((c) => `<option value="${esc(c.code)}">${esc(c.label)}</option>`)
+          .join('')}</optgroup>`,
+    ).join('');
+    const customObserved =
+      extraObservedCodes.length > 0
+        ? `<optgroup label="${esc(tx(locale, 'その他（観測済み）', 'Other (observed)'))}">${extraObservedCodes
+            .map((code) => `<option value="${esc(code)}">${esc(formatCarrierLabel(code))}</option>`)
+            .join('')}</optgroup>`
+        : '';
+    const unknownOpt = includeUnknown
+      ? `<option value="unknown">${esc(tx(locale, '不明 / 未選択', 'Unknown / Unset'))}</option>`
+      : '';
+    return `${groups}${customObserved}${unknownOpt}`;
+  };
+
+  const observedFilterGroup =
+    observedEntries.length > 0
+      ? `<optgroup label="${esc(tx(locale, 'ハブで観測済み', 'Observed in hub'))}">${observedEntries
+          .map(
+            ([code, count]) =>
+              `<option value="${esc(code)}">${esc(formatCarrierLabel(code))} (${count.toLocaleString()})</option>`,
+          )
+          .join('')}</optgroup>`
+      : '';
+
+  const carrierLabelsMap = Object.fromEntries(
+    GLOBAL_CARRIERS.map((c) => [c.code, c.label]),
+  );
+
+  const initialCenter: [number, number] = locale === 'ja' ? [136, 30] : [12, 26];
+
   const body = `
     <section>
       <div class="meta-line">
         <span><span class="status-dot live"></span>OMS v${OMS_SPEC_VERSION}</span>
+        <span>·</span>
+        <span>GLOBAL OSM 3D GLOBE</span>
         <span>·</span>
         <span>GRID 0.0001° (~11m × 9m)</span>
         <span>·</span>
@@ -971,8 +1057,8 @@ export function renderSignalHubPage(params: {
       <h1>${tx(locale, 'Open Mountain Signal', 'Open Mountain Signal')}</h1>
       <p class="lead">${tx(
         locale,
-        '登山道・稜線・谷での実測携帯電波メッシュを集約・公開する双方向ハブです。未測定地点は補間せず空白のままにし、誤認を防ぎます。',
-        'Two-way hub aggregating real-world mountain cellular reception measurements at 0.0001° (~11m × 9m) resolution. Unmeasured terrain stays blank to avoid false confidence.',
+        '世界中の山域・トレイルでの実測携帯電波メッシュを OpenStreetMap 3D 地球儀上に集約・公開する双方向ハブです。未測定地点は補間せず空白のままにし、誤認を防ぎます。',
+        'Worldwide two-way hub aggregating real-world mountain cellular reception measurements onto a global OpenStreetMap 3D globe at 0.0001° (~11m × 9m) resolution. Unmeasured terrain stays blank to avoid false confidence.',
       )}</p>
       <div class="actions">
         <a class="btn btn-primary" href="/api/v1/signal.geojson?download=1">GeoJSON</a>
@@ -984,24 +1070,35 @@ export function renderSignalHubPage(params: {
 
     <section class="band-tight">
       <div class="map-head">
-        <h2 style="margin:0;">${tx(locale, '統合電波マップ', 'Combined Signal Map')}</h2>
+        <h2 style="margin:0;">${tx(locale, '統合電波マップ（世界・3D地球儀）', 'Combined Signal Map (Global 3D Globe)')}</h2>
         <span class="map-meta">${tx(locale, 'CELLS', 'CELLS')} <strong id="map-cell-count" style="color:var(--text);">${stats.totalCells.toLocaleString()}</strong> &nbsp;/&nbsp; ${tx(locale, 'SAMPLES', 'SAMPLES')} <strong id="map-sample-count" style="color:var(--text);">${stats.totalSamples.toLocaleString()}</strong></span>
       </div>
-      <div class="chips" role="group" aria-label="Carrier filter">
-        <button class="chip active" data-carrier="all">${tx(locale, 'すべて', 'All')}</button>
-        <button class="chip" data-carrier="docomo">docomo</button>
-        <button class="chip" data-carrier="au">au</button>
-        <button class="chip" data-carrier="softbank">SoftBank</button>
-        <button class="chip" data-carrier="rakuten">Rakuten</button>
+      <div class="map-toolbar">
+        <div class="chips" role="group" aria-label="Region quick jump">
+          <button type="button" class="chip active" data-region="global">${tx(locale, '地球全体', 'Global')}</button>
+          <button type="button" class="chip" data-region="japan">${tx(locale, '日本', 'Japan')}</button>
+          <button type="button" class="chip" data-region="alps">${tx(locale, 'アルプス', 'Alps')}</button>
+          <button type="button" class="chip" data-region="north-america">${tx(locale, '北米', 'N. America')}</button>
+          <button type="button" class="chip" data-region="himalaya">${tx(locale, 'ヒマラヤ', 'Himalaya')}</button>
+          <button type="button" class="chip" data-region="oceania">${tx(locale, 'オセアニア', 'Oceania')}</button>
+        </div>
+        <div class="map-filter">
+          <label for="carrier-filter" class="map-filter-label">${tx(locale, 'Carrier', 'Carrier')}</label>
+          <select id="carrier-filter" class="map-select" aria-label="Filter by carrier">
+            <option value="all">${tx(locale, 'すべてのキャリア', 'All carriers')}</option>
+            ${observedFilterGroup}
+            ${renderCarrierOptGroups(true)}
+          </select>
+        </div>
       </div>
-      <div id="oms-map" aria-label="Open Mountain Signal Map"></div>
+      <div id="oms-map" aria-label="Open Mountain Signal Global 3D Globe Map"></div>
       <div class="legend">
         <div class="legend-group">
           <span><span class="status-dot live"></span>${tx(locale, '良好 good', 'good')}</span>
           <span><span class="status-dot warn"></span>${tx(locale, '不安定 weak', 'weak')}</span>
           <span><span class="status-dot off"></span>${tx(locale, '圏外 offline', 'offline')}</span>
         </div>
-        <span>${tx(locale, '地図クリックで下のスポット報告に座標を自動入力', 'Click map to prefill coordinates below')}</span>
+        <span>${tx(locale, '地球儀上のクリックで下のスポット報告に座標を自動入力 · 右上で球体/平面切替', 'Click anywhere on the globe to fill coordinates · Toggle Globe/Flat top-right')}</span>
       </div>
     </section>
 
@@ -1052,11 +1149,9 @@ export function renderSignalHubPage(params: {
               <div>
                 <label for="spot-carrier">${tx(locale, 'Carrier', 'Carrier')}</label>
                 <select id="spot-carrier" name="carrier">
-                  <option value="docomo">docomo</option>
-                  <option value="au">au</option>
-                  <option value="softbank">SoftBank</option>
-                  <option value="rakuten">Rakuten</option>
-                  <option value="unknown">${tx(locale, '不明', 'Unknown')}</option>
+                  ${renderCarrierOptGroups(false)}
+                  <option value="__custom__">${tx(locale, 'その他（MCC/MNC または cc-slug を入力）', 'Other (MCC/MNC or cc-slug)')}</option>
+                  <option value="unknown">${tx(locale, '不明 / 未選択', 'Unknown / Unset')}</option>
                 </select>
               </div>
               <div>
@@ -1067,6 +1162,10 @@ export function renderSignalHubPage(params: {
                   <option value="offline">${tx(locale, '圏外 (offline)', 'Offline')}</option>
                 </select>
               </div>
+            </div>
+            <div class="field" id="spot-carrier-custom-wrap" style="display:none;">
+              <label for="spot-carrier-custom">${tx(locale, 'Custom Carrier (MCC/MNC or cc-slug)', 'Custom Carrier (MCC/MNC or cc-slug)')}</label>
+              <input id="spot-carrier-custom" type="text" placeholder="mccmnc:73001 or cl-entel" />
             </div>
             <div style="margin-top:16px;">
               <button type="submit" class="btn btn-primary">${tx(locale, '匿名で送信', 'Submit Report')}</button>
@@ -1127,106 +1226,190 @@ export function renderSignalHubPage(params: {
     <section class="band">
       <h2>${tx(locale, 'API クイックスタート', 'API Quickstart')}</h2>
       <div class="code-label">${tx(locale, 'Read · 認証不要 / CORS * / CC0-1.0', 'Read · No auth / CORS * / CC0-1.0')}</div>
-      <pre><code>curl "${esc(geojsonUrl)}?carrier=docomo&amp;minSamples=1"
-curl "${esc(ndjsonUrl)}?bbox=135.7,34.9,135.9,35.1"</code></pre>
+      <pre><code>curl "${esc(geojsonUrl)}?carrier=ch-swisscom&amp;minSamples=1"
+curl "${esc(geojsonUrl)}?carrier=docomo&amp;minSamples=1"
+curl "${esc(ndjsonUrl)}?bbox=7.5,45.9,8.1,46.2"</code></pre>
       <div class="code-label">${tx(locale, 'Push Ingest · API キー制 / 生サンプルまたは匿名セル差分', 'Push Ingest · API key / Raw samples or pre-aggregated cell deltas')}</div>
       <pre><code>curl -X POST "${esc(ingestUrl)}" \\
   -H "Authorization: Bearer $OMS_CONTRIBUTOR_KEY" \\
   -H "Content-Type: application/json" \\
-  -d '{"cells":[{"latIdx":350221,"lonIdx":1357964,"carrier":"docomo","sampleCount":3,"reachableCount":3,"dbmSum":-276,"dbmCount":3}]}'</code></pre>
+  -d '{"cells":[{"latIdx":459767,"lonIdx":76586,"carrier":"mccmnc:22801","sampleCount":3,"reachableCount":3,"dbmSum":-276,"dbmCount":3}]}'</code></pre>
       <p class="small" style="margin-top:16px;"><a href="/signal/spec${q}">${tx(locale, '完全な技術仕様・プライバシー設計・キャリアコード・先行事例比較を見る →', 'Read the full technical specification, privacy model, carrier codes, and related projects →')}</a></p>
       <div class="note-line">${esc(locale === 'en' ? OMS_DISCLAIMER_EN : OMS_DISCLAIMER_JA)}</div>
     </section>
   `;
 
   const extraHead = `
-    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
-    <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css" />
+    <script src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
   `;
 
   const extraScript = `
 (function(){
+  var CARRIER_LABELS = ${JSON.stringify(carrierLabelsMap)};
+  function carrierLabel(code) {
+    if (!code || code === 'unknown') return 'unknown';
+    if (CARRIER_LABELS[code]) return CARRIER_LABELS[code];
+    if (String(code).indexOf('mccmnc:') === 0) return 'MCC/MNC ' + String(code).slice(7);
+    return String(code);
+  }
+  function escapeHtml(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
   var mapEl = document.getElementById('oms-map');
   if (!mapEl || typeof maplibregl === 'undefined') return;
+
+  var LIGHT_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
+  var DARK_STYLE = 'https://tiles.openfreemap.org/styles/dark';
+  var REGIONS = {
+    global: { center: ${JSON.stringify(initialCenter)}, zoom: 1.65 },
+    japan: { center: [137.8, 36.2], zoom: 5.1 },
+    alps: { center: [8.4, 46.5], zoom: 6.2 },
+    'north-america': { center: [-110.5, 43.2], zoom: 4.1 },
+    himalaya: { center: [84.5, 28.2], zoom: 5.7 },
+    oceania: { center: [152.0, -33.0], zoom: 3.4 }
+  };
+
   var currentCarrier = 'all';
+  var activeProjection = 'globe';
+  var lastGeoJson = { type: 'FeatureCollection', features: [] };
+
+  function isDark() {
+    return document.documentElement.dataset.theme === 'dark';
+  }
+
   var map = new maplibregl.Map({
     container: 'oms-map',
-    style: {
-      version: 8,
-      sources: {
-        gsi: {
-          type: 'raster',
-          tiles: ['https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png'],
-          tileSize: 256,
-          attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">GSI Japan</a>'
-        }
-      },
-      layers: [{ id: 'gsi', type: 'raster', source: 'gsi' }]
-    },
-    center: [137.0, 35.6],
-    zoom: 6
+    style: isDark() ? DARK_STYLE : LIGHT_STYLE,
+    center: REGIONS.global.center,
+    zoom: REGIONS.global.zoom,
+    attributionControl: true
   });
   map.addControl(new maplibregl.NavigationControl(), 'top-right');
+  if (typeof maplibregl.GlobeControl === 'function') {
+    map.addControl(new maplibregl.GlobeControl(), 'top-right');
+  }
+  if (typeof maplibregl.GeolocateControl === 'function') {
+    map.addControl(
+      new maplibregl.GeolocateControl({
+        positionOptions: { enableHighAccuracy: true },
+        trackUserLocation: false
+      }),
+      'top-right'
+    );
+  }
 
-  var fittedOnce = false;
+  function applySkyAndProjection() {
+    if (typeof map.setProjection === 'function') {
+      try { map.setProjection({ type: activeProjection }); } catch (e) {}
+    }
+    if (typeof map.setSky === 'function') {
+      try {
+        map.setSky({
+          'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, isDark() ? 0.65 : 0.72, 4, 0]
+        });
+      } catch (e) {}
+    }
+  }
+
+  function ensureOmsLayers() {
+    var src = map.getSource('oms-cells');
+    if (src) {
+      src.setData(lastGeoJson);
+      return;
+    }
+    map.addSource('oms-cells', { type: 'geojson', data: lastGeoJson });
+    map.addLayer({
+      id: 'oms-halo',
+      type: 'circle',
+      source: 'oms-cells',
+      maxzoom: 8,
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 8, 4, 14, 8, 18],
+        'circle-color': [
+          'match', ['get', 'status'],
+          'good', '#16a34a',
+          'weak', '#d97706',
+          'offline', '#dc2626',
+          '#737373'
+        ],
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 0, 0.28, 7, 0.12],
+        'circle-blur': 0.8
+      }
+    });
+    map.addLayer({
+      id: 'oms-circles',
+      type: 'circle',
+      source: 'oms-cells',
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, 3.5, 5, 5, 10, 6.5, 14, 9, 17, 13],
+        'circle-color': [
+          'match', ['get', 'status'],
+          'good', '#16a34a',
+          'weak', '#d97706',
+          'offline', '#dc2626',
+          '#737373'
+        ],
+        'circle-opacity': 0.9,
+        'circle-stroke-color': isDark() ? '#0c0c0c' : '#ffffff',
+        'circle-stroke-width': 1
+      }
+    });
+  }
+
   async function loadSignal() {
     try {
       var res = await fetch('/api/v1/signal.geojson?carrier=' + encodeURIComponent(currentCarrier));
       if (!res.ok) return;
       var data = await res.json();
+      lastGeoJson = data;
       var cc = document.getElementById('map-cell-count');
       var sc = document.getElementById('map-sample-count');
       if (cc && data.summary) cc.textContent = Number(data.summary.totalCells || 0).toLocaleString();
       if (sc && data.summary) sc.textContent = Number(data.summary.totalSamples || 0).toLocaleString();
-
       var src = map.getSource('oms-cells');
       if (src) {
         src.setData(data);
-      } else {
-        map.addSource('oms-cells', { type: 'geojson', data: data });
-        map.addLayer({
-          id: 'oms-circles',
-          type: 'circle',
-          source: 'oms-cells',
-          paint: {
-            'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 4, 12, 6, 16, 10],
-            'circle-color': [
-              'match', ['get', 'status'],
-              'good', '#16a34a',
-              'weak', '#d97706',
-              'offline', '#dc2626',
-              '#737373'
-            ],
-            'circle-opacity': 0.88,
-            'circle-stroke-color': '#ffffff',
-            'circle-stroke-width': 1
-          }
-        });
-        map.on('click', 'oms-circles', function(e){
-          var f = e.features && e.features[0];
-          if (!f) return;
-          var p = f.properties || {};
-          var rate = Math.round(Number(p.reachableRate || 0) * 100);
-          var html = '<strong>' + (p.id || '') + '</strong><br/>'
-            + 'Status: <b>' + (p.status || '') + '</b> (' + rate + '%)<br/>'
-            + 'Samples: ' + (p.sampleCount || 0) + ' (' + (p.confidence || 'low') + ')<br/>'
-            + (p.avgDbm != null ? 'Avg dBm: ' + p.avgDbm + '<br/>' : '')
-            + 'Sources: ' + (p.sourceCount || 1) + ' · ' + (p.lastObservedDate || '');
-          new maplibregl.Popup().setLngLat(e.lngLat).setHTML(html).addTo(map);
-        });
-        map.on('mouseenter', 'oms-circles', function(){ map.getCanvas().style.cursor = 'pointer'; });
-        map.on('mouseleave', 'oms-circles', function(){ map.getCanvas().style.cursor = ''; });
-      }
-      if (!fittedOnce && data.features && data.features.length > 0) {
-        fittedOnce = true;
-        var bounds = new maplibregl.LngLatBounds();
-        data.features.slice(0, 500).forEach(function(f){ bounds.extend(f.geometry.coordinates); });
-        map.fitBounds(bounds, { padding: 48, maxZoom: 13 });
+      } else if (map.isStyleLoaded()) {
+        ensureOmsLayers();
       }
     } catch (e) {}
   }
 
+  map.on('style.load', function(){
+    applySkyAndProjection();
+    ensureOmsLayers();
+  });
+
   map.on('load', loadSignal);
+
+  // Attach interactive listeners once outside style.load so theme switches never duplicate handlers.
+  map.on('click', 'oms-circles', function(e){
+    var f = e.features && e.features[0];
+    if (!f) return;
+    var p = f.properties || {};
+    var rate = Math.round(Number(p.reachableRate || 0) * 100);
+    var breakdown = [];
+    if (Array.isArray(p.carrierBreakdown)) {
+      breakdown = p.carrierBreakdown;
+    } else if (typeof p.carrierBreakdown === 'string') {
+      try { breakdown = JSON.parse(p.carrierBreakdown); } catch (err) { breakdown = []; }
+    }
+    var carrierLines = breakdown.slice(0, 3).map(function(b){
+      return escapeHtml(carrierLabel(b.carrier)) + ': ' + Math.round(Number(b.reachableRate || 0) * 100) + '% (' + Number(b.sampleCount || 0) + ')';
+    }).join('<br/>');
+    var html = '<strong>' + escapeHtml(p.id || '') + '</strong><br/>'
+      + 'Status: <b>' + escapeHtml(p.status || '') + '</b> (' + rate + '%)<br/>'
+      + 'Samples: ' + Number(p.sampleCount || 0) + ' (' + escapeHtml(p.confidence || 'low') + ')<br/>'
+      + (p.avgDbm != null ? 'Avg dBm: ' + escapeHtml(p.avgDbm) + '<br/>' : '')
+      + (carrierLines ? carrierLines + '<br/>' : '')
+      + 'Sources: ' + Number(p.sourceCount || 1) + ' · ' + escapeHtml(p.lastObservedDate || '');
+    new maplibregl.Popup().setLngLat(e.lngLat).setHTML(html).addTo(map);
+  });
+  map.on('mouseenter', 'oms-circles', function(){ map.getCanvas().style.cursor = 'pointer'; });
+  map.on('mouseleave', 'oms-circles', function(){ map.getCanvas().style.cursor = ''; });
+
   map.on('click', function(e){
     var latInput = document.getElementById('spot-lat');
     var lonInput = document.getElementById('spot-lon');
@@ -1236,13 +1419,36 @@ curl "${esc(ndjsonUrl)}?bbox=135.7,34.9,135.9,35.1"</code></pre>
     }
   });
 
-  document.querySelectorAll('.chip[data-carrier]').forEach(function(btn){
+  window.addEventListener('omn-theme-change', function(ev){
+    try {
+      var proj = typeof map.getProjection === 'function' ? map.getProjection() : null;
+      if (proj && proj.type) activeProjection = proj.type;
+    } catch (e) {}
+    var nextDark = ev && ev.detail ? ev.detail.theme === 'dark' : isDark();
+    map.setStyle(nextDark ? DARK_STYLE : LIGHT_STYLE);
+  });
+
+  document.querySelectorAll('.chip[data-region]').forEach(function(btn){
     btn.addEventListener('click', function(){
-      document.querySelectorAll('.chip[data-carrier]').forEach(function(b){ b.classList.remove('active'); });
+      document.querySelectorAll('.chip[data-region]').forEach(function(b){ b.classList.remove('active'); });
       btn.classList.add('active');
-      currentCarrier = btn.getAttribute('data-carrier') || 'all';
-      loadSignal();
+      var key = btn.getAttribute('data-region') || 'global';
+      var r = REGIONS[key] || REGIONS.global;
+      map.flyTo({ center: r.center, zoom: r.zoom, essential: true });
     });
+  });
+
+  document.getElementById('carrier-filter')?.addEventListener('change', function(){
+    currentCarrier = this.value || 'all';
+    loadSignal();
+  });
+
+  var spotCarrierSel = document.getElementById('spot-carrier');
+  var spotCarrierCustomWrap = document.getElementById('spot-carrier-custom-wrap');
+  spotCarrierSel?.addEventListener('change', function(){
+    if (spotCarrierCustomWrap) {
+      spotCarrierCustomWrap.style.display = this.value === '__custom__' ? 'block' : 'none';
+    }
   });
 
   async function refreshContributors() {
@@ -1263,19 +1469,19 @@ curl "${esc(ndjsonUrl)}?bbox=135.7,34.9,135.9,35.1"</code></pre>
     } catch (e) {}
   }
 
-  function escapeHtml(s) {
-    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-  }
-
   var spotForm = document.getElementById('spot-form');
   spotForm?.addEventListener('submit', async function(ev){
     ev.preventDefault();
     var msg = document.getElementById('spot-msg');
     if (msg) { msg.className = 'msg'; msg.textContent = '...'; }
+    var selectedCarrier = document.getElementById('spot-carrier').value;
+    var carrierVal = selectedCarrier === '__custom__'
+      ? (document.getElementById('spot-carrier-custom').value || '').trim() || 'unknown'
+      : selectedCarrier;
     var payload = {
       lat: Number(document.getElementById('spot-lat').value),
       lon: Number(document.getElementById('spot-lon').value),
-      carrier: document.getElementById('spot-carrier').value,
+      carrier: carrierVal,
       status: document.getElementById('spot-status').value
     };
     try {
@@ -1601,22 +1807,33 @@ coarse = Math.round(latIdx / 10)</code></pre>
     </section>
 
     <section class="band">
-      <h2>${tx(locale, '5. キャリア正規化コード', '5. Carrier Normalization Codes')}</h2>
+      <h2>${tx(locale, '5. 世界対応キャリア正規化コード（3 層形式）', '5. Global Carrier Normalization Codes (3-Tier Format)')}</h2>
+      <p class="small">${tx(
+        locale,
+        '世界中の携帯キャリアを扱えるよう、汎用 ITU E.212 形式（mccmnc:<5〜6桁>）、主要山岳地域の正規スラッグ（<iso2>-<operator>、日本のみ後方互換の短縮名維持）、および unknown の 3 層で正規化します。複数 MNC を持つキャリアも自動集約され、Android 自動取得と iOS 手動選択が同一コードで合算されます。',
+        'To cover networks worldwide, OMS normalizes carriers in three tiers: universal ITU E.212 codes (mccmnc:<5–6 digits>), canonical <iso2>-<operator> slugs for major mountain regions (plus backward-compatible Japan slugs), and unknown. Multi-MNC carriers collapse cleanly so Android MCC/MNC and iOS manual entries merge.',
+      )}</p>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
+              <th>${tx(locale, 'Tier / Region', 'Tier / Region')}</th>
               <th>Code</th>
-              <th>MCC/MNC (Japan)</th>
-              <th>${tx(locale, '対象ネットワーク', 'Networks')}</th>
+              <th>MCC/MNC</th>
+              <th>${tx(locale, '対象ネットワーク', 'Networks / Rule')}</th>
             </tr>
           </thead>
           <tbody>
-            <tr><td class="mono">docomo</td><td class="mono">44010</td><td>NTT docomo / ahamo / docomo MVNO</td></tr>
-            <tr><td class="mono">au</td><td class="mono">44050–44054</td><td>KDDI / povo / UQ mobile</td></tr>
-            <tr><td class="mono">softbank</td><td class="mono">44020–44021</td><td>SoftBank / Y!mobile / LINEMO</td></tr>
-            <tr><td class="mono">rakuten</td><td class="mono">44011</td><td>${tx(locale, '楽天モバイル', 'Rakuten Mobile')}</td></tr>
-            <tr><td class="mono">unknown</td><td class="mono">—</td><td>${tx(locale, '未選択・判定不能（iOS 等）', 'Unset / unavailable (e.g. iOS)')}</td></tr>
+            <tr><td>Japan (legacy compat)</td><td class="mono">docomo / au / softbank / rakuten</td><td class="mono">44010 / 44050–54 / 44020–21 / 44011</td><td>NTT docomo / KDDI au / SoftBank / Rakuten Mobile</td></tr>
+            <tr><td>North America</td><td class="mono">us-verizon / us-att / us-tmobile</td><td class="mono">311480 / 310410 / 310260 …</td><td>Verizon / AT&amp;T / T-Mobile (CA: ca-telus / ca-bell / ca-rogers)</td></tr>
+            <tr><td>Switzerland / Alps</td><td class="mono">ch-swisscom / ch-sunrise / ch-salt</td><td class="mono">22801 / 22802 / 22803</td><td>Swisscom / Sunrise / Salt</td></tr>
+            <tr><td>France / Italy / Austria</td><td class="mono">fr-orange / it-tim / at-a1 …</td><td class="mono">20801 / 22201 / 23201 …</td><td>Orange / TIM / WINDTRE / A1 / Magenta / Drei / Telekom / O2</td></tr>
+            <tr><td>UK / Spain / Norway</td><td class="mono">gb-ee / es-movistar / no-telenor …</td><td class="mono">23430 / 21407 / 24201 …</td><td>EE / Vodafone / Three / Movistar / Telenor / Telia</td></tr>
+            <tr><td>Oceania</td><td class="mono">au-telstra / nz-spark …</td><td class="mono">50501 / 53005 …</td><td>Telstra / Optus / Spark / One NZ / 2degrees</td></tr>
+            <tr><td>Asia (KR / TW / NP)</td><td class="mono">kr-skt / tw-cht / np-ntc …</td><td class="mono">45005 / 46692 / 42901 …</td><td>SKT / KT / LG U+ / Chunghwa / Nepal Telecom / Ncell</td></tr>
+            <tr><td>${tx(locale, '全世界フォールバック', 'Global Fallback')}</td><td class="mono">mccmnc:&lt;5–6 digits&gt;</td><td class="mono">e.g. 73001</td><td>${tx(locale, '未登録キャリアはそのまま ITU E.212 形式で保存（例: mccmnc:73001）', 'Unlisted carriers anywhere on Earth stored as ITU E.212 (e.g. mccmnc:73001)')}</td></tr>
+            <tr><td>${tx(locale, '任意地域スラッグ', 'Custom Regional Slug')}</td><td class="mono">&lt;iso2&gt;-&lt;slug&gt;</td><td class="mono">—</td><td>${tx(locale, '例: cl-entel / ar-personal / pe-claro', 'e.g. cl-entel / ar-personal / pe-claro')}</td></tr>
+            <tr><td>${tx(locale, '未設定', 'Unset')}</td><td class="mono">unknown</td><td class="mono">—</td><td>${tx(locale, '未選択・判定不能（iOS 等）', 'Unset / unavailable (e.g. iOS)')}</td></tr>
           </tbody>
         </table>
       </div>

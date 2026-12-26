@@ -13,6 +13,18 @@ export type UpdateItem = {
 
 export const UPDATES: UpdateItem[] = [
   {
+    id: '2026-12-26-global-globe-and-carriers',
+    date: '2026-12-26',
+    tag: 'OMS',
+    titleJa: '統合電波マップを OpenStreetMap 3D 地球儀化し、世界中のキャリア正規化に対応',
+    titleEn: 'Upgraded signal map to a global OpenStreetMap 3D globe with worldwide carrier normalization',
+    summaryJa:
+      '背景地図を国土地理院タイルから世界対応の OpenStreetMap ベクトルタイル（OpenFreeMap / MapLibre GL JS v5 球体投影・ライト/ダーク連動・地域ジャンプ）へ刷新し、キャリアコードも日本の後方互換を維持しつつ主要山岳地域の <iso2>-<operator> および汎用 ITU mccmnc:<5〜6桁> に対応しました。',
+    summaryEn:
+      'Switched the combined signal map to global OpenStreetMap vector tiles (OpenFreeMap) on a MapLibre GL JS v5 3D globe with light/dark sync and region jumps, and expanded carrier normalization to support global <iso2>-<operator> slugs and universal ITU mccmnc:<5-6 digits> codes.',
+    href: '/signal',
+  },
+  {
     id: '2026-12-26-spec-and-cache',
     date: '2026-12-26',
     tag: 'OMS',

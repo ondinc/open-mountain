@@ -22,15 +22,23 @@ Unmeasured cells are omitted rather than interpolated.
 
 Cells are stored keyed by `(source_id, lat_idx, lon_idx, carrier)`. Public read endpoints sum across all sources whose status is `active`. Pausing a faulty or abusive `source_id` immediately removes its contribution from public responses without disturbing any other contributor.
 
-## 4. Carrier Normalization Codes
+## 4. Carrier Normalization Codes (Global 3-Tier Format)
 
-| Code | MCC/MNC (Japan) | Networks |
-| --- | --- | --- |
-| `docomo` | `44010` | NTT docomo, ahamo, docomo MVNOs |
-| `au` | `44050`–`44054` | KDDI, povo, UQ mobile |
-| `softbank` | `44020`–`44021` | SoftBank, Y!mobile, LINEMO |
-| `rakuten` | `44011` | Rakuten Mobile |
-| `unknown` | — | Unset / unavailable |
+OMS supports mobile networks worldwide using a 3-tier normalization model so Android MCC/MNC readings and iOS manual selections merge cleanly even for multi-MNC operators:
+
+1. **Universal ITU E.212 fallback**: `mccmnc:<5–6 digits>` (valid for every carrier on Earth, e.g., `mccmnc:73001`).
+2. **Canonical regional slugs (`<iso2>-<operator>`) + backward-compatible Japan slugs**: Known MCC/MNCs fold automatically into stable readable slugs (e.g., `44010` → `docomo`, `311480` → `us-verizon`, `22801` → `ch-swisscom`, `42901` → `np-ntc`). Custom `<iso2>-<slug>` codes such as `cl-entel` are also accepted.
+3. **`unknown`**: Used when carrier information is unavailable or unset.
+
+| Tier / Region | Representative Codes | MCC/MNC Examples | Networks |
+| --- | --- | --- | --- |
+| Japan (legacy compat) | `docomo`, `au`, `softbank`, `rakuten` | `44010`, `44050`–`44054`, `44020`–`44021`, `44011` | NTT docomo, KDDI au, SoftBank, Rakuten Mobile |
+| North America | `us-verizon`, `us-att`, `us-tmobile`, `ca-telus`, `ca-bell`, `ca-rogers` | `311480`, `310410`, `310260`, `302220` | Verizon, AT&T, T-Mobile, TELUS, Bell, Rogers |
+| Europe / Alps | `ch-swisscom`, `fr-orange`, `it-tim`, `at-a1`, `de-telekom`, `gb-ee`, `es-movistar`, `no-telenor` | `22801`, `20801`, `22201`, `23201`, `26201`, `23430` | Swisscom, Orange, TIM, A1, Telekom, EE, Movistar, Telenor |
+| Oceania | `au-telstra`, `au-optus`, `nz-spark`, `nz-one`, `nz-2degrees` | `50501`, `50502`, `53005`, `53001`, `53024` | Telstra, Optus, Spark, One NZ, 2degrees |
+| Asia (KR / TW / NP) | `kr-skt`, `kr-kt`, `kr-lgu`, `tw-cht`, `np-ntc`, `np-ncell` | `45005`, `45008`, `46692`, `42901`, `42902` | SKT, KT, LG U+, Chunghwa, Nepal Telecom, Ncell |
+| Global fallback | `mccmnc:<5–6 digits>` | `73001` | Any unlisted carrier worldwide |
+| Unset | `unknown` | — | Unset / unavailable |
 
 ## 5. Read APIs (`CC0-1.0`, CORS `*`)
 

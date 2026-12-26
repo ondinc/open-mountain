@@ -2,6 +2,14 @@ import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import type { DatabaseSync } from 'node:sqlite';
+import {
+  CARRIER_GROUPS,
+  GLOBAL_CARRIERS,
+  formatCarrierLabel,
+  normalizeCarrier,
+} from './carriers.js';
+
+export { CARRIER_GROUPS, GLOBAL_CARRIERS, formatCarrierLabel, normalizeCarrier };
 
 export const OMS_SPEC_VERSION = '0.1';
 export const OMS_LICENSE = 'CC0-1.0';
@@ -17,8 +25,7 @@ export const OMS_DISCLAIMER_JA =
 export const OMS_DISCLAIMER_EN =
   'This dataset is aggregated from real-world measurements for reference only and does not guarantee connectivity or safety at any location or time. Actual cellular reception varies significantly with weather, foliage, device hardware, and carrier outages.';
 
-export const KNOWN_CARRIERS = ['docomo', 'au', 'softbank', 'rakuten', 'unknown'] as const;
-export type SignalCarrier = (typeof KNOWN_CARRIERS)[number];
+export type SignalCarrier = string;
 export type SignalCarrierFilter = 'all' | SignalCarrier;
 export type SignalRadioType = '5g' | 'lte' | '3g' | 'none' | 'unknown';
 export type SignalQualityStatus = 'good' | 'weak' | 'offline';
@@ -173,45 +180,6 @@ export function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: 
     Math.sin(dLat / 2) ** 2 +
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-export function normalizeCarrier(raw: unknown): SignalCarrier {
-  if (typeof raw !== 'string') return 'unknown';
-  const s = raw.trim().toLowerCase().replace(/[\s_-]+/g, '');
-  if (!s) return 'unknown';
-  if (s === '44010') return 'docomo';
-  if (s === '44011') return 'rakuten';
-  if (s === '44020' || s === '44021') return 'softbank';
-  if (s === '44050' || s === '44051' || s === '44052' || s === '44053' || s === '44054') {
-    return 'au';
-  }
-  if (
-    s.includes('docomo') ||
-    s.includes('ntt') ||
-    s.includes('ahamo') ||
-    s.includes('iijmio') ||
-    s.includes('ocn') ||
-    s.includes('ドコモ')
-  ) {
-    return 'docomo';
-  }
-  if (s === 'au' || s.includes('kddi') || s.includes('povo') || s.includes('uq')) {
-    return 'au';
-  }
-  if (
-    s.includes('softbank') ||
-    s.includes('ymobile') ||
-    s.includes('y!mobile') ||
-    s.includes('linemo') ||
-    s.includes('ソフトバンク') ||
-    s.includes('ワイモバイル')
-  ) {
-    return 'softbank';
-  }
-  if (s.includes('rakuten') || s.includes('楽天')) {
-    return 'rakuten';
-  }
-  return 'unknown';
 }
 
 export function normalizeCarrierFilter(raw: unknown): SignalCarrierFilter {
@@ -714,13 +682,7 @@ export function queryAggregatedGeoJson(db: DatabaseSync, filters: QueryFilters =
     addRowToBucket(cb, r);
   }
 
-  const byCarrierSummary: Record<SignalCarrier, number> = {
-    docomo: 0,
-    au: 0,
-    softbank: 0,
-    rakuten: 0,
-    unknown: 0,
-  };
+  const byCarrierCounts: Record<string, number> = {};
   let totalSamples = 0;
   let lastObservedDate: string | null = null;
   const activeSourceSet = new Set<string>();
@@ -733,7 +695,7 @@ export function queryAggregatedGeoJson(db: DatabaseSync, filters: QueryFilters =
     const carrierBreakdown: CarrierBreakdownItem[] = [];
     for (const [carrier, cb] of entry.byCarrier.entries()) {
       const m = finalizeBucket(cb);
-      byCarrierSummary[carrier] += cb.sampleCount;
+      byCarrierCounts[carrier] = (byCarrierCounts[carrier] ?? 0) + cb.sampleCount;
       carrierBreakdown.push({
         carrier,
         status: m.status,
@@ -777,6 +739,13 @@ export function queryAggregatedGeoJson(db: DatabaseSync, filters: QueryFilters =
         carrierBreakdown,
       },
     });
+  }
+
+  const byCarrierSummary: Record<string, number> = {};
+  for (const [code, count] of Object.entries(byCarrierCounts).sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  )) {
+    byCarrierSummary[code] = count;
   }
 
   return {
