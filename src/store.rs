@@ -13,9 +13,9 @@ use crate::omb::{
     OMB_SANDBOX_KEY_ID, OMB_SANDBOX_PUBLIC_KEY_B64, OMB_SPEC_VERSION,
 };
 use crate::oms::{
-    rollup_bucket_index, select_rollup_for_zoom, tile_to_bbox, ContributorSummary, HubStats,
-    QueryFilters, RawCellRow, SignalCellDelta, OMS_GRID_DEGREES, OMS_LICENSE, OMS_SPEC_VERSION,
-    ROLLUP_ZOOMS, SIGNAL_GRID_SCALE,
+    rollup_bucket_index, select_mvt_rollup_for_zoom, select_rollup_for_zoom, tile_to_bbox,
+    ContributorSummary, HubStats, QueryFilters, RawCellRow, SignalCellDelta, OMS_GRID_DEGREES,
+    OMS_LICENSE, OMS_SPEC_VERSION, ROLLUP_ZOOMS, SIGNAL_GRID_SCALE,
 };
 
 #[derive(Debug, Error)]
@@ -200,6 +200,7 @@ impl Store {
         network: &str,
         radio: &str,
         limit: i64,
+        is_mvt: bool,
     ) -> Result<Option<(f64, Vec<RawCellRow>)>, StoreError> {
         let Some(bbox) = tile_to_bbox(z, x, y) else {
             return Ok(None);
@@ -213,7 +214,12 @@ impl Store {
             source: None,
             limit: limit.clamp(1, 50_000),
         };
-        let (rollup, grid_degrees) = match select_rollup_for_zoom(z) {
+        let selected = if is_mvt {
+            select_mvt_rollup_for_zoom(z)
+        } else {
+            select_rollup_for_zoom(z)
+        };
+        let (rollup, grid_degrees) = match selected {
             Some((rz, deg)) => (Some(rz), deg),
             None => (None, OMS_GRID_DEGREES),
         };

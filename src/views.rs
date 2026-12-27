@@ -556,6 +556,11 @@ pub fn render_signal_hub_page(
           <button type="button" class="chip" data-basemap="opentopomap">OpenTopoMap</button>
           <button type="button" class="chip" data-basemap="standard">{bm_std}</button>
         </div>
+        <div class="chips" role="group" aria-label="Display style">
+          <button type="button" class="chip active" data-viz="mesh">{viz_mesh}</button>
+          <button type="button" class="chip" data-viz="surface">{viz_surface}</button>
+          <button type="button" class="chip" data-viz="dots">{viz_dots}</button>
+        </div>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;">
           <div class="map-filter">
             <label for="radio-filter" class="map-filter-label">Radio</label>
@@ -580,8 +585,10 @@ pub fn render_signal_hub_page(
       <div id="oms-map" aria-label="Open Mountain Signal Global 3D Globe Map"></div>
       <div class="legend">
         <div class="legend-group">
+          <span><span class="status-dot" style="background:#15803d;"></span>{l_strong}</span>
           <span><span class="status-dot live"></span>{l_good}</span>
-          <span><span class="status-dot warn"></span>{l_weak}</span>
+          <span><span class="status-dot" style="background:#eab308;"></span>{l_weak}</span>
+          <span><span class="status-dot" style="background:#ea580c;"></span>{l_vweak}</span>
           <span><span class="status-dot off"></span>{l_off}</span>
         </div>
         <span>{legend_tip}</span>
@@ -728,6 +735,9 @@ curl "{ndjson_url}?bbox=7.5,45.9,8.1,46.2&amp;stream=1"</code></pre>
         net_ltem = tx(locale, "IoT (LTE-M)", "IoT (LTE-M)"),
         bm_topo = tx(locale, "地形・登山道", "Topo & Trails"),
         bm_std = tx(locale, "標準", "Standard"),
+        viz_mesh = tx(locale, "メッシュ", "Mesh"),
+        viz_surface = tx(locale, "分布図", "Coverage"),
+        viz_dots = tx(locale, "ドット", "Dots"),
         all_radios = tx(locale, "すべての方式", "All radios"),
         net_note = tx(
             locale,
@@ -743,8 +753,10 @@ curl "{ndjson_url}?bbox=7.5,45.9,8.1,46.2&amp;stream=1"</code></pre>
         all_carriers = tx(locale, "すべてのキャリア", "All carriers"),
         carrier_opts_filter = render_carrier_opt_groups(true),
         carrier_opts_spot = render_carrier_opt_groups(false),
-        l_good = tx(locale, "良好 good", "good"),
-        l_weak = tx(locale, "不安定 weak", "weak"),
+        l_strong = tx(locale, "強 strong", "strong"),
+        l_good = tx(locale, "良 good", "good"),
+        l_weak = tx(locale, "弱 weak", "weak"),
+        l_vweak = tx(locale, "極弱 poor", "poor"),
         l_off = tx(locale, "圏外 offline", "offline"),
         legend_tip = tx(locale, "地球儀上のクリックで下のスポット報告に座標を自動入力 · 右上で球体/平面切替", "Click anywhere on the globe to fill coordinates · Toggle Globe/Flat top-right"),
         contrib_h = tx(locale, "参加ソース", "Contributors"),

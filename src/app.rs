@@ -857,7 +857,11 @@ async fn api_signal_tile(
     let cache_key = format!("tile:{z}:{x}:{y}:{fmt}:{carrier}:{network}:{radio}:{min_samples}:{limit}");
 
     if state.cache.get(&cache_key).is_none() {
-        let fetched = match state.store.query_tile_cells(z, x, y, &carrier, &network, &radio, limit).await {
+        let fetched = match state
+            .store
+            .query_tile_cells(z, x, y, &carrier, &network, &radio, limit, is_mvt)
+            .await
+        {
             Ok(Some(v)) => v,
             Ok(None) => {
                 return json_with_oms(
@@ -875,7 +879,7 @@ async fn api_signal_tile(
         let (grid_deg, rows) = fetched;
         let geo = build_geojson_from_rows(rows, &carrier, min_samples, grid_deg);
         let body_bytes = if is_mvt {
-            encode_oms_tile(z, x, y, &geo.features)
+            encode_oms_tile(z, x, y, grid_deg, &geo.features)
         } else if is_json {
             let items: Vec<Value> = geo
                 .features

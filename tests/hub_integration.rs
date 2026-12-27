@@ -1169,8 +1169,11 @@ async fn test_ltem_separation_and_network_filtering() {
     assert!(html.contains("maplibre-contour@0.2.0"));
     assert!(html.contains("id=\"oms-map-shell\""));
     assert!(html.contains("id=\"map-fullscreen-btn\""));
+    assert!(html.contains("class=\"chip active\" data-viz=\"mesh\""));
+    assert!(html.contains("data-viz=\"surface\""));
+    assert!(html.contains("data-viz=\"dots\""));
 
-    // Verify MVT binary tile returns 200 OK for populated tile and 204 for empty ocean tile
+    // Verify MVT binary tile returns 200 OK with dual layers (oms + oms_grid) for populated z=13 tile
     let res_mvt = app
         .clone()
         .oneshot(
@@ -1188,6 +1191,7 @@ async fn test_ltem_separation_and_network_filtering() {
     );
     let mvt_bytes = body_bytes(res_mvt).await;
     assert!(!mvt_bytes.is_empty());
+    assert!(mvt_bytes.windows(8).any(|w| w == b"oms_grid"));
 
     let res_empty = app
         .oneshot(

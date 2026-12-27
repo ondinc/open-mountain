@@ -31,8 +31,68 @@
   var currentNetwork = 'all';
   var currentRadio = 'all';
   var currentBasemap = 'topo';
+  var currentViz = 'mesh';
   var activeProjection = 'globe';
   var tileRevision = 0;
+
+  var OMS_LAYER_IDS = [
+    'oms-mesh-globe',
+    'oms-mesh-fill',
+    'oms-surface-outer',
+    'oms-surface-core',
+    'oms-dots-circles'
+  ];
+  var OMS_INTERACTIVE_LAYERS = [
+    'oms-mesh-fill',
+    'oms-mesh-globe',
+    'oms-surface-core',
+    'oms-dots-circles'
+  ];
+
+  function signalColorExpr() {
+    return [
+      'case',
+      ['==', ['get', 'status'], 'offline'], '#dc2626',
+      ['all', ['==', ['get', 'status'], 'weak'], ['<', ['coalesce', ['get', 'reachableRate'], 1], 0.5]], '#ea580c',
+      ['==', ['get', 'status'], 'weak'], '#eab308',
+      [
+        'all',
+        ['==', ['get', 'status'], 'good'],
+        [
+          'any',
+          ['all', ['has', 'avgDbm'], ['>=', ['get', 'avgDbm'], -85]],
+          ['all', ['has', 'avgLevel'], ['>=', ['get', 'avgLevel'], 3.5]]
+        ]
+      ], '#15803d',
+      ['==', ['get', 'status'], 'good'], '#22c55e',
+      '#737373'
+    ];
+  }
+
+  function statusSortKeyExpr() {
+    return [
+      'match', ['get', 'status'],
+      'offline', 3,
+      'weak', 2,
+      'good', 1,
+      0
+    ];
+  }
+
+  function applyVizVisibility() {
+    var modeMap = {
+      'oms-mesh-globe': currentViz === 'mesh' ? 'visible' : 'none',
+      'oms-mesh-fill': currentViz === 'mesh' ? 'visible' : 'none',
+      'oms-surface-outer': currentViz === 'surface' ? 'visible' : 'none',
+      'oms-surface-core': currentViz === 'surface' ? 'visible' : 'none',
+      'oms-dots-circles': currentViz === 'dots' ? 'visible' : 'none'
+    };
+    OMS_LAYER_IDS.forEach(function (id) {
+      if (map.getLayer(id)) {
+        try { map.setLayoutProperty(id, 'visibility', modeMap[id]); } catch (e) {}
+      }
+    });
+  }
 
   function omsTileUrl() {
     var qs = '?carrier=' + encodeURIComponent(currentCarrier)
@@ -297,46 +357,84 @@
       type: 'vector',
       tiles: [omsTileUrl()],
       minzoom: 0,
-      maxzoom: 14
+      maxzoom: 15
     });
+    var colorExpr = signalColorExpr();
+    var sortExpr = statusSortKeyExpr();
+    var dark = isDark();
+
+    // 1. Mesh mode (borderless dot on globe z0..4, non-overlapping grid squares z5+)
     map.addLayer({
-      id: 'oms-halo',
+      id: 'oms-mesh-globe',
       type: 'circle',
       source: 'oms-cells',
       'source-layer': 'oms',
-      maxzoom: 8,
+      maxzoom: 5,
       paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 8, 4, 14, 8, 18],
-        'circle-color': [
-          'match', ['get', 'status'],
-          'good', '#16a34a',
-          'weak', '#d97706',
-          'offline', '#dc2626',
-          '#737373'
-        ],
-        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 0, 0.28, 7, 0.12],
-        'circle-blur': 0.8
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 3.5, 4, 5.5],
+        'circle-color': colorExpr,
+        'circle-sort-key': sortExpr,
+        'circle-opacity': 0.85
       }
     });
     map.addLayer({
-      id: 'oms-circles',
+      id: 'oms-mesh-fill',
+      type: 'fill',
+      source: 'oms-cells',
+      'source-layer': 'oms_grid',
+      minzoom: 5,
+      paint: {
+        'fill-color': colorExpr,
+        'fill-opacity': dark ? 0.62 : 0.54,
+        'fill-antialias': false
+      }
+    });
+
+    // 2. Coverage Surface mode (smooth soft-merged signal field)
+    map.addLayer({
+      id: 'oms-surface-outer',
       type: 'circle',
       source: 'oms-cells',
       'source-layer': 'oms',
       paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, 3.5, 5, 5, 10, 6.5, 14, 9, 17, 13],
-        'circle-color': [
-          'match', ['get', 'status'],
-          'good', '#16a34a',
-          'weak', '#d97706',
-          'offline', '#dc2626',
-          '#737373'
-        ],
-        'circle-opacity': 0.9,
-        'circle-stroke-color': isDark() ? '#0c0c0c' : '#ffffff',
-        'circle-stroke-width': 1
+        'circle-color': colorExpr,
+        'circle-sort-key': sortExpr,
+        'circle-blur': 0.9,
+        'circle-opacity': dark ? 0.36 : 0.32,
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, 5, 5, 8, 8, 11, 11, 13, 14, 15, 17, 24]
       }
     });
+    map.addLayer({
+      id: 'oms-surface-core',
+      type: 'circle',
+      source: 'oms-cells',
+      'source-layer': 'oms',
+      paint: {
+        'circle-color': colorExpr,
+        'circle-sort-key': sortExpr,
+        'circle-blur': 0.45,
+        'circle-opacity': dark ? 0.58 : 0.52,
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, 3, 5, 4.5, 8, 6.5, 11, 7.5, 14, 9, 17, 14]
+      }
+    });
+
+    // 3. Micro-Dots mode (borderless precision points, offline rendered on top)
+    map.addLayer({
+      id: 'oms-dots-circles',
+      type: 'circle',
+      source: 'oms-cells',
+      'source-layer': 'oms',
+      paint: {
+        'circle-color': colorExpr,
+        'circle-sort-key': sortExpr,
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, 2.2, 5, 2.5, 8, 2.8, 11, 3.3, 14, 4.2, 17, 6.5],
+        'circle-opacity': 0.82,
+        'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 15, 0, 16, 0.7],
+        'circle-stroke-color': dark ? '#0c0c0c' : '#ffffff'
+      }
+    });
+
+    applyVizVisibility();
   }
 
   function refreshOmsSource() {
@@ -345,8 +443,9 @@
       src.setTiles([omsTileUrl()]);
     } else if (map.isStyleLoaded()) {
       try {
-        if (map.getLayer('oms-circles')) map.removeLayer('oms-circles');
-        if (map.getLayer('oms-halo')) map.removeLayer('oms-halo');
+        OMS_LAYER_IDS.forEach(function (id) {
+          if (map.getLayer(id)) map.removeLayer(id);
+        });
         if (map.getSource('oms-cells')) map.removeSource('oms-cells');
       } catch (e) {}
       ensureOmsLayers();
@@ -363,7 +462,10 @@
         var seen = {};
         var count = 0;
         var sumSamples = 0;
-        var feats = map.queryRenderedFeatures({ layers: ['oms-circles'] }) || [];
+        var activeLayers = OMS_INTERACTIVE_LAYERS.filter(function (id) {
+          return map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none';
+        });
+        var feats = activeLayers.length > 0 ? (map.queryRenderedFeatures({ layers: activeLayers }) || []) : [];
         feats.forEach(function (f) {
           var p = f && f.properties;
           if (!p) return;
@@ -439,7 +541,7 @@
     }
   });
 
-  map.on('click', 'oms-circles', function (e) {
+  function handleCellClick(e) {
     var f = e.features && e.features[0];
     if (!f) return;
     var p = f.properties || {};
@@ -467,9 +569,22 @@
       + (carrierLines ? carrierLines + '<br/>' : '')
       + 'Sources: ' + Number(p.sourceCount || 1) + ' · ' + escapeHtml(p.lastObservedDate || '');
     new maplibregl.Popup().setLngLat(e.lngLat).setHTML(html).addTo(map);
+  }
+  OMS_INTERACTIVE_LAYERS.forEach(function (layerId) {
+    map.on('click', layerId, handleCellClick);
+    map.on('mouseenter', layerId, function () { map.getCanvas().style.cursor = 'pointer'; });
+    map.on('mouseleave', layerId, function () { map.getCanvas().style.cursor = ''; });
   });
-  map.on('mouseenter', 'oms-circles', function () { map.getCanvas().style.cursor = 'pointer'; });
-  map.on('mouseleave', 'oms-circles', function () { map.getCanvas().style.cursor = ''; });
+
+  document.querySelectorAll('.chip[data-viz]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      document.querySelectorAll('.chip[data-viz]').forEach(function (b) { b.classList.remove('active'); });
+      btn.classList.add('active');
+      currentViz = btn.getAttribute('data-viz') || 'mesh';
+      applyVizVisibility();
+      if (currentRadio !== 'all') refreshStats();
+    });
+  });
 
   map.on('click', function (e) {
     var latInput = document.getElementById('spot-lat');
