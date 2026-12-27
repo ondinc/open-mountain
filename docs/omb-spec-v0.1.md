@@ -24,7 +24,7 @@
 | --- | --- |
 | OMB v0.1 Service UUID | `4f4d4201-4f4d-4e00-8000-000000000001` |
 | OMB v0.1 GATT Characteristic UUID | `4f4d4201-4f4d-4e00-8000-000000000002` |
-| Legacy iBeacon Compatibility UUID (IBUKI Profile) | `1571080f-fb18-4dd1-99c0-082cb6cb3d44` |
+| Legacy iBeacon Compatibility UUID | `1571080f-fb18-4dd1-99c0-082cb6cb3d44` |
 
 ### 2.1 Standard 12-byte Payload (Service Data & GATT Read)
 

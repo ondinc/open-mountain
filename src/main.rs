@@ -1,9 +1,73 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use open_mountain_hub::store::{SeedConfig, Store};
+use open_mountain_hub::store::{SeedConfig, SeedIssuer, SeedSource, Store};
 use open_mountain_hub::{build_router, AppConfig, AppState};
 use tracing_subscriber::EnvFilter;
+
+fn resolve_database_ca_pem() -> Option<String> {
+    if let Ok(pem) = std::env::var("DATABASE_CA_PEM") {
+        let trimmed = pem.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    if let Ok(var_name) = std::env::var("DATABASE_CA_PEM_VAR") {
+        let key = var_name.trim();
+        if !key.is_empty() {
+            if let Ok(pem) = std::env::var(key) {
+                let trimmed = pem.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
+            }
+        }
+    }
+    for file_var in ["DATABASE_CA_FILE", "PGSSLROOTCERT"] {
+        if let Ok(path) = std::env::var(file_var) {
+            let trimmed = path.trim();
+            if !trimmed.is_empty() {
+                match std::fs::read_to_string(trimmed) {
+                    Ok(pem) if !pem.trim().is_empty() => return Some(pem),
+                    Ok(_) => {}
+                    Err(err) => {
+                        tracing::warn!(var = file_var, path = trimmed, %err, "failed to read CA file");
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn load_seed_config() -> SeedConfig {
+    let sources: Vec<SeedSource> = match std::env::var("OMS_SEED_SOURCES_JSON") {
+        Ok(raw) if !raw.trim().is_empty() => match serde_json::from_str(&raw) {
+            Ok(list) => list,
+            Err(err) => {
+                tracing::warn!(%err, "ignoring invalid OMS_SEED_SOURCES_JSON");
+                Vec::new()
+            }
+        },
+        _ => Vec::new(),
+    };
+
+    let omb_issuers: Vec<SeedIssuer> = match std::env::var("OMB_SEED_ISSUERS_JSON") {
+        Ok(raw) if !raw.trim().is_empty() => match serde_json::from_str(&raw) {
+            Ok(list) => list,
+            Err(err) => {
+                tracing::warn!(%err, "ignoring invalid OMB_SEED_ISSUERS_JSON");
+                Vec::new()
+            }
+        },
+        _ => Vec::new(),
+    };
+
+    SeedConfig {
+        sources,
+        omb_issuers,
+    }
+}
 
 #[tokio::main]
 async fn main() {
@@ -19,10 +83,12 @@ async fn main() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(8080);
 
-    let database_url = std::env::var("DATABASE_URL").ok().filter(|s| !s.trim().is_empty());
+    let database_url = std::env::var("DATABASE_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
     let store = match database_url.as_deref() {
         Some(url) if url.starts_with("postgres://") || url.starts_with("postgresql://") => {
-            let ca_pem = std::env::var("PANGEA_POSTGRES_CA_PEM").ok();
+            let ca_pem = resolve_database_ca_pem();
             tracing::info!("Connecting to PostgreSQL backend");
             Store::connect_postgres(url, ca_pem.as_deref())
                 .await
@@ -40,14 +106,11 @@ async fn main() {
         }
     };
 
-    let seeds = SeedConfig {
-        ibuki_api_key_hash: std::env::var("OMS_IBUKI_API_KEY_HASH").ok(),
-        ibuki_ltem_api_key_hash: std::env::var("OMS_IBUKI_LTEM_API_KEY_HASH").ok(),
-        ibuki_omb_public_key_b64: std::env::var("OMB_IBUKI_PUBLIC_KEY_B64").ok(),
-        ibuki_omb_api_key_hash: std::env::var("OMB_IBUKI_API_KEY_HASH").ok(),
-        ibuki_omb_key_id: std::env::var("OMB_IBUKI_KEY_ID").ok(),
-    };
-    store.init(&seeds).await.expect("failed to initialize database schema");
+    let seeds = load_seed_config();
+    store
+        .init(&seeds)
+        .await
+        .expect("failed to initialize database schema");
 
     // Periodic background pruning for expired OMB sightings (72h TTL)
     let prune_store = store.clone();

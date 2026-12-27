@@ -9,6 +9,16 @@ repositories {
     mavenCentral()
 }
 
+dependencies {
+    // Main SDK stays zero-dependency; test dependencies below are test-only.
+    testImplementation(kotlin("test"))
+    testImplementation("org.json:json:20240303")
+}
+
 kotlin {
     jvmToolchain(17)
+}
+
+tasks.test {
+    useJUnitPlatform()
 }

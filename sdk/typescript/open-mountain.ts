@@ -88,7 +88,7 @@ export function decodeOmbBlePayload(buf: Uint8Array): OmbPacket {
   };
 }
 
-export function deriveKyoceraIBeacon(eidHex: string): { major: number; minor: number } | null {
+export function deriveLegacyIBeacon(eidHex: string): { major: number; minor: number } | null {
   const clean = eidHex.trim().toLowerCase();
   if (!/^[0-9a-f]{16}$/.test(clean)) return null;
   const b0 = Number.parseInt(clean.slice(0, 2), 16);

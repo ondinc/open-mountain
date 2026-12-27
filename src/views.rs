@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use crate::omb::{
     OmbStats, PublicOmbIssuer, OMB_CHAR_UUID, OMB_DEFAULT_TTL_HOURS, OMB_ENC_SCHEME,
-    OMB_LEGACY_IBUKI_IBEACON_UUID, OMB_SANDBOX_ISSUER_ID, OMB_SANDBOX_KEY_ID,
+    OMB_LEGACY_IBEACON_UUID, OMB_SANDBOX_ISSUER_ID, OMB_SANDBOX_KEY_ID,
     OMB_SANDBOX_PRIVATE_KEY_B64, OMB_SANDBOX_PUBLIC_KEY_B64, OMB_SERVICE_UUID, OMB_SPEC_VERSION,
 };
 use crate::oms::{
@@ -1041,7 +1041,7 @@ console.log('pulled count:', pulled.sightings.length);"#
               <tr><th>GATT Char UUID</th><td><code>{OMB_CHAR_UUID}</code></td></tr>
               <tr><th>Payload (12B)</th><td><code>[0x01, flags, issuer_hi, issuer_lo, eid(8B)]</code></td></tr>
               <tr><th>LocalName</th><td><code>OMB:&lt;issuer4hex&gt;:&lt;eid16hex&gt;</code></td></tr>
-              <tr><th>Legacy iBeacon</th><td><code>{OMB_LEGACY_IBUKI_IBEACON_UUID}</code></td></tr>
+              <tr><th>Legacy iBeacon</th><td><code>{OMB_LEGACY_IBEACON_UUID}</code></td></tr>
             </tbody></table>
           </div>
           <p class="small" style="margin-top:12px;">{ib_p}</p>

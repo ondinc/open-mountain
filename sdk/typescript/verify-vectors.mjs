@@ -6,7 +6,7 @@ import {
   buildOmbAad,
   decodeOmbBlePayload,
   decryptOmbSighting,
-  deriveKyoceraIBeacon,
+  deriveLegacyIBeacon,
   encodeOmbBlePayload,
   encryptOmbSighting,
   quantizeOmsGrid,
@@ -55,7 +55,7 @@ assert.throws(() =>
   }),
 );
 
-// 3. BLE 12-byte packet & Kyocera mapping
+// 3. BLE 12-byte packet & legacy iBeacon mapping
 for (const item of vec.ombBlePackets) {
   const raw = encodeOmbBlePayload({
     version: item.version,
@@ -67,8 +67,8 @@ for (const item of vec.ombBlePackets) {
   const back = decodeOmbBlePayload(raw);
   assert.equal(back.issuerIdHex, item.issuerId);
   assert.equal(back.eidHex, item.eidHex);
-  const ib = deriveKyoceraIBeacon(item.eidHex);
-  assert.deepEqual(ib, { major: item.kyoceraMajor, minor: item.kyoceraMinor });
+  const ib = deriveLegacyIBeacon(item.eidHex);
+  assert.deepEqual(ib, { major: item.legacyIbeaconMajor, minor: item.legacyIbeaconMinor });
 }
 
 // 4. OMS grid quantization

@@ -7,7 +7,7 @@ data class OmbPacket(
     val eidHex: String,
 )
 
-data class KyoceraIBeaconIds(
+data class LegacyIBeaconIds(
     val major: Int,
     val minor: Int,
 ) {
@@ -19,7 +19,7 @@ object OmbPacketCodec {
     const val SPEC_VERSION = "0.1"
     const val SERVICE_UUID = "4f4d4201-4f4d-4e00-8000-000000000001"
     const val CHARACTERISTIC_UUID = "4f4d4201-4f4d-4e00-8000-000000000002"
-    const val LEGACY_IBUKI_IBEACON_UUID = "1571080f-fb18-4dd1-99c0-082cb6cb3d44"
+    const val LEGACY_IBEACON_UUID = "1571080f-fb18-4dd1-99c0-082cb6cb3d44"
     const val ENC_SCHEME = "omb-x25519-aes256gcm-v1"
 
     private val ISSUER_RE = Regex("^[0-9a-f]{4}$")
@@ -81,13 +81,13 @@ object OmbPacketCodec {
         return OmbPacket(version = 1, flags = 0, issuerIdHex = issuer, eidHex = eid)
     }
 
-    fun deriveKyoceraIBeacon(eidHex: String): KyoceraIBeaconIds? {
+    fun deriveLegacyIBeacon(eidHex: String): LegacyIBeaconIds? {
         val clean = eidHex.trim().lowercase()
         if (!EID16_RE.matches(clean)) return null
         val b = hexToBytes(clean)
         val major = 0xc000 or (((b[0].toInt() and 0x3f) shl 8) or (b[1].toInt() and 0xff))
         val minor = ((b[2].toInt() and 0xff) shl 8) or (b[3].toInt() and 0xff)
-        return KyoceraIBeaconIds(major = major, minor = minor)
+        return LegacyIBeaconIds(major = major, minor = minor)
     }
 
     private fun hexToBytes(hex: String): ByteArray {

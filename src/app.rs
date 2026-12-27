@@ -344,14 +344,7 @@ pub fn build_router(state: AppState) -> Router {
 }
 
 fn extract_client_key(headers: &HeaderMap) -> String {
-    if let Some(fwd) = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-    {
-        if let Some(first) = fwd.split(',').next().map(str::trim).filter(|s| !s.is_empty()) {
-            return first.to_string();
-        }
-    }
+    // Prefer proxy-overwritten single-IP headers over spoofable leftmost X-Forwarded-For.
     if let Some(cf) = headers
         .get("cf-connecting-ip")
         .and_then(|v| v.to_str().ok())
@@ -367,6 +360,19 @@ fn extract_client_key(headers: &HeaderMap) -> String {
         .filter(|s| !s.is_empty())
     {
         return real.to_string();
+    }
+    if let Some(fwd) = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Some(last) = fwd
+            .split(',')
+            .rev()
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+        {
+            return last.to_string();
+        }
     }
     "local".to_string()
 }
@@ -2129,5 +2135,32 @@ async fn api_admin_list_applications(
     match state.store.list_partner_applications().await {
         Ok(apps) => json_with_oms(StatusCode::OK, json!({ "ok": true, "applications": apps })),
         Err(e) => json_with_oms(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() })),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_client_key;
+    use axum::http::{HeaderMap, HeaderValue};
+
+    #[test]
+    fn extract_client_key_prefers_proxy_overwritten_headers_and_rightmost_xff() {
+        let mut h = HeaderMap::new();
+        assert_eq!(extract_client_key(&h), "local");
+
+        // Spoofed leftmost XFF must NOT be trusted over rightmost hop
+        h.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("1.2.3.4, 198.51.100.7"),
+        );
+        assert_eq!(extract_client_key(&h), "198.51.100.7");
+
+        // x-real-ip overrides x-forwarded-for
+        h.insert("x-real-ip", HeaderValue::from_static("203.0.113.9"));
+        assert_eq!(extract_client_key(&h), "203.0.113.9");
+
+        // cf-connecting-ip overrides both x-real-ip and x-forwarded-for
+        h.insert("cf-connecting-ip", HeaderValue::from_static("192.0.2.42"));
+        assert_eq!(extract_client_key(&h), "192.0.2.42");
     }
 }

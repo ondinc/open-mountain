@@ -3,7 +3,7 @@ use axum::http::{header, Request, StatusCode};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use open_mountain_hub::omb::{
-    decrypt_omb_sighting, derive_kyocera_app_ibeacon, encrypt_omb_sighting, OmbPlaintextPayload,
+    decrypt_omb_sighting, derive_legacy_ibeacon, encrypt_omb_sighting, OmbPlaintextPayload,
     OMB_SANDBOX_ISSUER_ID, OMB_SANDBOX_KEY_ID, OMB_SANDBOX_PRIVATE_KEY_B64,
     OMB_SANDBOX_PUBLIC_KEY_B64,
 };
@@ -11,7 +11,7 @@ use open_mountain_hub::oms::{
     aggregate_raw_samples, assert_safe_federation_url, normalize_carrier, sha256_hex,
     SignalSampleInput, DEFAULT_MAX_PER_CELL, DEFAULT_TRIM_RADIUS_M,
 };
-use open_mountain_hub::store::{SeedConfig, Store};
+use open_mountain_hub::store::{SeedConfig, SeedIssuer, SeedSource, Store};
 use open_mountain_hub::{build_router, AppConfig, AppState};
 use rand::rngs::OsRng;
 use serde_json::{json, Value};
@@ -37,13 +37,7 @@ async fn make_test_app(
 }
 
 fn empty_seeds() -> SeedConfig {
-    SeedConfig {
-        ibuki_api_key_hash: None,
-        ibuki_ltem_api_key_hash: None,
-        ibuki_omb_public_key_b64: None,
-        ibuki_omb_api_key_hash: None,
-        ibuki_omb_key_id: None,
-    }
+    SeedConfig::default()
 }
 
 async fn body_bytes(resp: axum::response::Response) -> bytes::Bytes {
@@ -142,7 +136,7 @@ fn test_omb_crypto_roundtrip_and_aad_rejection() {
     assert!(decrypt_omb_sighting("0101", "0123456789abcdef", &priv_b64, &pub_b64, &sealed).is_err());
     assert!(decrypt_omb_sighting("0100", "fedcba9876543210", &priv_b64, &pub_b64, &sealed).is_err());
 
-    let (major, minor, _, _) = derive_kyocera_app_ibeacon("0123456789abcdef").unwrap();
+    let (major, minor, _, _) = derive_legacy_ibeacon("0123456789abcdef").unwrap();
     assert!((0xc000..=0xffff).contains(&major));
     assert_eq!(major, 0xc000 | (0x01 << 8) | 0x23);
     assert_eq!(minor, (0x45 << 8) | 0x67);
@@ -708,11 +702,25 @@ async fn test_global_carriers_and_omb_hub_roundtrip() {
     let (ibuki_pub, ibuki_priv) = gen_x25519_pair();
     let ibuki_api_key = "omb_test_ibuki_pull_key_1234567890";
     let (app, _, _) = make_test_app(SeedConfig {
-        ibuki_api_key_hash: Some(sha256_hex("oms_ibuki_test")),
-        ibuki_ltem_api_key_hash: None,
-        ibuki_omb_public_key_b64: Some(ibuki_pub.clone()),
-        ibuki_omb_api_key_hash: Some(sha256_hex(ibuki_api_key)),
-        ibuki_omb_key_id: Some("ibuki-k1".to_string()),
+        sources: vec![SeedSource {
+            id: "ibuki".to_string(),
+            name: "IBUKI".to_string(),
+            kind: "app".to_string(),
+            website_url: Some("https://app.ibuki.run".to_string()),
+            api_key_hash: Some(sha256_hex("oms_ibuki_test")),
+            status: "active".to_string(),
+        }],
+        omb_issuers: vec![SeedIssuer {
+            issuer_id: "0100".to_string(),
+            name: "Reference Participant".to_string(),
+            website_url: Some("https://app.ibuki.run".to_string()),
+            key_id: "ibuki-k1".to_string(),
+            public_key_b64: ibuki_pub.clone(),
+            enc_scheme: "omb-x25519-aes256gcm-v1".to_string(),
+            api_key_hash: Some(sha256_hex(ibuki_api_key)),
+            is_public_sandbox: false,
+            status: "active".to_string(),
+        }],
     })
     .await;
 
@@ -897,12 +905,12 @@ async fn test_shared_test_vectors_and_developer_endpoints() {
     assert_eq!(dec.lat, e2ee["expectedPlaintext"]["lat"].as_f64().unwrap());
     assert_eq!(dec.lon, e2ee["expectedPlaintext"]["lon"].as_f64().unwrap());
 
-    // 2. Validate BLE & Kyocera vectors
+    // 2. Validate BLE & legacy iBeacon vectors
     for item in vec["ombBlePackets"].as_array().unwrap() {
         let eid = item["eidHex"].as_str().unwrap();
-        let (major, minor, _, _) = derive_kyocera_app_ibeacon(eid).unwrap();
-        assert_eq!(major as u64, item["kyoceraMajor"].as_u64().unwrap());
-        assert_eq!(minor as u64, item["kyoceraMinor"].as_u64().unwrap());
+        let (major, minor, _, _) = derive_legacy_ibeacon(eid).unwrap();
+        assert_eq!(major as u64, item["legacyIbeaconMajor"].as_u64().unwrap());
+        assert_eq!(minor as u64, item["legacyIbeaconMinor"].as_u64().unwrap());
     }
 
     // 3. Validate OMS grid & carrier vectors
@@ -1249,14 +1257,21 @@ async fn test_ltem_separation_and_network_filtering() {
 }
 
 #[tokio::test]
-async fn ibuki_ltem_seed_and_key_rotation_preserves_cells() {
-    let key1 = "oms_ibuki_ltem_key_v1_test_00000000";
-    let key2 = "oms_ibuki_ltem_key_v2_test_11111111";
-    let (app, store, _) = make_test_app(SeedConfig {
-        ibuki_ltem_api_key_hash: Some(sha256_hex(key1)),
-        ..empty_seeds()
-    })
-    .await;
+async fn seed_source_and_key_rotation_preserves_cells() {
+    let key1 = "oms_tracker_key_v1_test_00000000";
+    let key2 = "oms_tracker_key_v2_test_11111111";
+    let make_seed = |key: &str| SeedConfig {
+        sources: vec![SeedSource {
+            id: "demo-tracker".to_string(),
+            name: "Demo Tracker (LTE-M)".to_string(),
+            kind: "device".to_string(),
+            website_url: Some("https://example.org".to_string()),
+            api_key_hash: Some(sha256_hex(key)),
+            status: "active".to_string(),
+        }],
+        omb_issuers: Vec::new(),
+    };
+    let (app, store, _) = make_test_app(make_seed(key1)).await;
 
     // Ingest an LTE-M cell using key1
     let ingest_payload = json!({
@@ -1290,17 +1305,11 @@ async fn ibuki_ltem_seed_and_key_rotation_preserves_cells() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     let body = body_json(res).await;
-    assert_eq!(body["sourceId"], "ibuki-ltem");
+    assert_eq!(body["sourceId"], "demo-tracker");
     assert_eq!(body["acceptedSamples"], 2);
 
     // Rotate key in-place via store.init without deleting existing cells
-    store
-        .init(&SeedConfig {
-            ibuki_ltem_api_key_hash: Some(sha256_hex(key2)),
-            ..empty_seeds()
-        })
-        .await
-        .unwrap();
+    store.init(&make_seed(key2)).await.unwrap();
 
     // Old key rejected
     let res_old = app
@@ -1349,8 +1358,235 @@ async fn ibuki_ltem_seed_and_key_rotation_preserves_cells() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|c| c["id"] == "ibuki-ltem")
-        .expect("ibuki-ltem contributor must exist");
+        .find(|c| c["id"] == "demo-tracker")
+        .expect("demo-tracker contributor must exist");
     assert_eq!(ltem["cellCount"], 1);
     assert_eq!(ltem["sampleCount"], 4);
+}
+
+#[tokio::test]
+async fn test_postgres_end_to_end_when_configured() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        return;
+    };
+    if url.trim().is_empty() {
+        return;
+    }
+
+    let key1 = "oms_pg_key_v1_test_00000000";
+    let key2 = "oms_pg_key_v2_test_11111111";
+    let omb_key = "omb_pg_pull_key_test_123456";
+    let (issuer_pub, issuer_priv) = gen_x25519_pair();
+
+    let make_seed = |key: &str| SeedConfig {
+        sources: vec![SeedSource {
+            id: "pg-device".to_string(),
+            name: "PG Device (LTE-M)".to_string(),
+            kind: "device".to_string(),
+            website_url: Some("https://example.org".to_string()),
+            api_key_hash: Some(sha256_hex(key)),
+            status: "active".to_string(),
+        }],
+        omb_issuers: vec![SeedIssuer {
+            issuer_id: "0200".to_string(),
+            name: "PG Test Issuer".to_string(),
+            website_url: Some("https://example.org".to_string()),
+            key_id: "pg-k1".to_string(),
+            public_key_b64: issuer_pub.clone(),
+            enc_scheme: "omb-x25519-aes256gcm-v1".to_string(),
+            api_key_hash: Some(sha256_hex(omb_key)),
+            is_public_sandbox: false,
+            status: "active".to_string(),
+        }],
+    };
+
+    let store = Store::connect_postgres(&url, None).await.unwrap();
+    store.init(&make_seed(key1)).await.unwrap();
+    let app = build_router(AppState::new(
+        store.clone(),
+        AppConfig {
+            admin_token: Some("pg-admin-token".to_string()),
+            public_base_url: Some("https://openmountain.example".to_string()),
+            ..Default::default()
+        },
+    ));
+
+    // Ingest cells (LTE-M + smartphone)
+    let ingest = json!({
+        "cells": [
+            {
+                "latIdx": 350221,
+                "lonIdx": 1357964,
+                "carrier": "docomo",
+                "sampleCount": 3,
+                "reachableCount": 3,
+                "offlineCount": 0,
+                "levelSum": 12,
+                "levelCount": 3,
+                "dbmSum": -219,
+                "dbmCount": 3,
+                "radioLtemCount": 3,
+                "lastObservedDate": "2026-12-28"
+            },
+            {
+                "latIdx": 350222,
+                "lonIdx": 1357965,
+                "carrier": "au",
+                "sampleCount": 2,
+                "reachableCount": 1,
+                "offlineCount": 1,
+                "levelSum": 2,
+                "levelCount": 1,
+                "radioLteCount": 2,
+                "lastObservedDate": "2026-12-28"
+            }
+        ]
+    });
+    let r_ing = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/signal/ingest")
+                .header(header::AUTHORIZATION, format!("Bearer {key1}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(ingest.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_ing.status(), StatusCode::OK);
+
+    // Key rotation via second store.init preserves cells & rollups
+    store.init(&make_seed(key2)).await.unwrap();
+    let r_old = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/signal/ingest")
+                .header(header::AUTHORIZATION, format!("Bearer {key1}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(ingest.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_old.status(), StatusCode::UNAUTHORIZED);
+
+    // Verify stats, contributors, PNG, MVT, and GeoJSON tiles on Postgres 17
+    let stats = body_json(
+        app.clone()
+            .oneshot(Request::builder().uri("/api/v1/stats").body(Body::empty()).unwrap())
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert!(stats["totalCells"].as_i64().unwrap() >= 2);
+    assert!(stats["totalSamples"].as_i64().unwrap() >= 5);
+
+    let r_png = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/oms/tiles/13/7186/3244.png?network=all")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_png.status(), StatusCode::OK);
+    let png_bytes = body_bytes(r_png).await;
+    assert_eq!(&png_bytes[..8], b"\x89PNG\r\n\x1a\n");
+
+    let r_mvt = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/oms/tiles/13/7186/3244.mvt?network=all")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_mvt.status(), StatusCode::OK);
+
+    let r_geo = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/oms/tiles/13/7186/3244.geojson?network=all")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert!(r_geo["features"].as_array().unwrap().len() >= 2);
+
+    // OMB E2EE sighting submit, authenticated pull, decrypt, and prune
+    let sealed = encrypt_omb_sighting(
+        "0200",
+        "deadbeef01020304",
+        &issuer_pub,
+        &OmbPlaintextPayload {
+            v: 1,
+            lat: 35.0221,
+            lon: 135.7964,
+            accuracy_m: Some(10.0),
+            observed_at_ms: 1766740000000,
+            rssi: Some(-70.0),
+            observer_kind: Some("pg-test".to_string()),
+        },
+    )
+    .unwrap();
+    let r_post_omb = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/omb/sightings")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "sightings": [{
+                            "issuerId": "0200",
+                            "eidHex": "deadbeef01020304",
+                            "keyId": "pg-k1",
+                            "encScheme": "omb-x25519-aes256gcm-v1",
+                            "sealedB64": sealed
+                        }]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_post_omb.status(), StatusCode::OK);
+
+    let pulled = body_json(
+        app.oneshot(
+            Request::builder()
+                .uri("/api/v1/omb/issuers/0200/sightings")
+                .header(header::AUTHORIZATION, format!("Bearer {omb_key}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap(),
+    )
+    .await;
+    let first = &pulled["sightings"][0];
+    let opened = decrypt_omb_sighting(
+        "0200",
+        "deadbeef01020304",
+        &issuer_priv,
+        &issuer_pub,
+        first["sealedB64"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(opened.lat, 35.0221);
+    let _ = store.prune_expired_omb_sightings().await.unwrap();
 }

@@ -43,7 +43,7 @@ public struct OmbPacket: Equatable, Sendable {
     }
 }
 
-public struct KyoceraIBeaconIds: Equatable, Sendable {
+public struct LegacyIBeaconIds: Equatable, Sendable {
     public let major: UInt16
     public let minor: UInt16
 
@@ -75,7 +75,7 @@ public enum OmbCrypto {
     public static let specVersion = "0.1"
     public static let serviceUUID = "4f4d4201-4f4d-4e00-8000-000000000001"
     public static let characteristicUUID = "4f4d4201-4f4d-4e00-8000-000000000002"
-    public static let legacyIbukiIBeaconUUID = "1571080f-fb18-4dd1-99c0-082cb6cb3d44"
+    public static let legacyIBeaconUUID = "1571080f-fb18-4dd1-99c0-082cb6cb3d44"
     public static let encScheme = "omb-x25519-aes256gcm-v1"
 
     public static let sandboxIssuerId = "0001"
@@ -250,11 +250,11 @@ public enum OmbCrypto {
         return OmbPacket(version: 1, flags: 0, issuerIdHex: issuer, eidHex: eid)
     }
 
-    public static func deriveKyoceraIBeacon(eidHex: String) -> KyoceraIBeaconIds? {
+    public static func deriveLegacyIBeacon(eidHex: String) -> LegacyIBeaconIds? {
         guard let bytes = hexToBytes(eidHex), bytes.count == 8 else { return nil }
         let major = 0xc000 | ((UInt16(bytes[0] & 0x3f) << 8) | UInt16(bytes[1]))
         let minor = (UInt16(bytes[2]) << 8) | UInt16(bytes[3])
-        return KyoceraIBeaconIds(major: major, minor: minor)
+        return LegacyIBeaconIds(major: major, minor: minor)
     }
 
     public static func bytesToHex(_ data: Data) -> String {

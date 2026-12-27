@@ -2,7 +2,7 @@
 
 Copy the 3 zero-dependency Kotlin files under `src/main/kotlin/org/openmountain/sdk/` directly into your Android (API 33+ / JDK 17+ native X25519; or add BouncyCastle/Tink on older API levels) or JVM project:
 
-- `OmbPacket.kt`: Service/Characteristic UUIDs, 12-byte BLE packet encode/decode, `OMB:` LocalName parser, and Kyocera iBeacon (`0xC000..0xFFFF`) mapping.
+- `OmbPacket.kt`: Service/Characteristic UUIDs, 12-byte BLE packet encode/decode, `OMB:` LocalName parser, and Legacy iBeacon (`0xC000..0xFFFF`) mapping.
 - `OmbCrypto.kt`: `omb-x25519-aes256gcm-v1` E2EE seal/open matching exact wire layout `ephPub(32) || nonce(12) || tag(16) || ciphertext`.
 - `OmsGrid.kt`: `0.0001°` grid quantization, Haversine distance, 200m endpoint trim, and max 3 samples/cell aggregation.
 

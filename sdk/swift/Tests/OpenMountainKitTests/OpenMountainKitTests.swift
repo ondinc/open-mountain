@@ -22,8 +22,8 @@ private struct SharedVectors: Decodable {
         let eidHex: String
         let payloadHex: String
         let localName: String
-        let kyoceraMajor: UInt16
-        let kyoceraMinor: UInt16
+        let legacyIbeaconMajor: UInt16
+        let legacyIbeaconMinor: UInt16
     }
     struct QuantizeVector: Decodable {
         let lat: Double
@@ -109,7 +109,7 @@ final class OpenMountainKitTests: XCTestCase {
         ))
     }
 
-    func testBlePacketAndKyoceraMapping() throws {
+    func testBlePacketAndLegacyIBeaconMapping() throws {
         let vec = try loadVectors()
         for item in vec.ombBlePackets {
             let pkt = OmbPacket(version: item.version, flags: item.flags, issuerIdHex: item.issuerId, eidHex: item.eidHex)
@@ -120,9 +120,9 @@ final class OpenMountainKitTests: XCTestCase {
             XCTAssertEqual(OmbCrypto.formatLocalName(pkt), item.localName)
             XCTAssertEqual(OmbCrypto.parseLocalName(item.localName), OmbPacket(version: 1, flags: 0, issuerIdHex: item.issuerId, eidHex: item.eidHex))
 
-            let ib = try XCTUnwrap(OmbCrypto.deriveKyoceraIBeacon(eidHex: item.eidHex))
-            XCTAssertEqual(ib.major, item.kyoceraMajor)
-            XCTAssertEqual(ib.minor, item.kyoceraMinor)
+            let ib = try XCTUnwrap(OmbCrypto.deriveLegacyIBeacon(eidHex: item.eidHex))
+            XCTAssertEqual(ib.major, item.legacyIbeaconMajor)
+            XCTAssertEqual(ib.minor, item.legacyIbeaconMinor)
         }
     }
 

@@ -12,7 +12,7 @@ use x25519_dalek::{EphemeralSecret, PublicKey, StaticSecret};
 pub const OMB_SPEC_VERSION: &str = "0.1";
 pub const OMB_SERVICE_UUID: &str = "4f4d4201-4f4d-4e00-8000-000000000001";
 pub const OMB_CHAR_UUID: &str = "4f4d4201-4f4d-4e00-8000-000000000002";
-pub const OMB_LEGACY_IBUKI_IBEACON_UUID: &str = "1571080f-fb18-4dd1-99c0-082cb6cb3d44";
+pub const OMB_LEGACY_IBEACON_UUID: &str = "1571080f-fb18-4dd1-99c0-082cb6cb3d44";
 pub const OMB_ENC_SCHEME: &str = "omb-x25519-aes256gcm-v1";
 pub const OMB_DEFAULT_TTL_HOURS: i64 = 72;
 pub const OMB_MAX_SIGHTINGS_PER_REQUEST: usize = 200;
@@ -206,7 +206,7 @@ pub fn build_omb_aad(issuer_id_hex: &str, eid_hex: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-pub fn derive_kyocera_app_ibeacon(eid_hex: &str) -> Option<(u16, u16, String, String)> {
+pub fn derive_legacy_ibeacon(eid_hex: &str) -> Option<(u16, u16, String, String)> {
     let cleaned = eid_hex.trim().to_lowercase();
     if cleaned.len() != 16 || !cleaned.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;

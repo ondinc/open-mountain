@@ -35,8 +35,8 @@
       "localName": "OMB:0100:0123456789abcdef",
       "serviceUuid": "4f4d4201-4f4d-4e00-8000-000000000001",
       "characteristicUuid": "4f4d4201-4f4d-4e00-8000-000000000002",
-      "kyoceraMajor": 49443,
-      "kyoceraMinor": 17767
+      "legacyIbeaconMajor": 49443,
+      "legacyIbeaconMinor": 17767
     }
   ],
   "omsGrid": {

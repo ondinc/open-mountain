@@ -329,12 +329,12 @@ mod tests {
         let off = center_px(135.7985, 35.0262);
 
         // Single good -> exact good green [34, 197, 94] and ~54% alpha (~138)
-        let rgba1 = render_rgba(13, 7186, 3244, &[good.clone()]).unwrap();
+        let rgba1 = render_rgba(13, 7186, 3244, std::slice::from_ref(&good)).unwrap();
         assert_eq!(&rgba1[off..off + 3], &[34, 197, 94]);
         assert!((130..=145).contains(&rgba1[off + 3]), "got alpha {}", rgba1[off + 3]);
 
         // Single offline -> exact red [220, 38, 38]
-        let rgba_off = render_rgba(13, 7186, 3244, &[offline.clone()]).unwrap();
+        let rgba_off = render_rgba(13, 7186, 3244, std::slice::from_ref(&offline)).unwrap();
         assert_eq!(&rgba_off[off..off + 3], &[220, 38, 38]);
 
         // Fair weighting: 5 good (20 samples each) + 1 weak stray (1 sample) stays clearly green

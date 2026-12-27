@@ -193,6 +193,7 @@ fn encode_layer(
 
 /// Encodes OMS features as a lean point-only Mapbox Vector Tile v2.1 binary protobuf:
 /// - Layer `"oms"` (POINT): encoded at all zooms (`z >= 0`) with full cell properties.
+///
 /// Returns an empty `Vec<u8>` when there are no features inside the buffered tile bounds.
 pub fn encode_oms_tile(
     z: u8,
@@ -214,7 +215,7 @@ pub fn encode_oms_tile(
         let [lon, lat] = feat.geometry.coordinates;
         let (px, py) = project_to_tile_px(lon, lat, z, x, y);
 
-        if px >= -BUFFER && px <= EXTENT + BUFFER && py >= -BUFFER && py <= EXTENT + BUFFER {
+        if (-BUFFER..=EXTENT + BUFFER).contains(&px) && (-BUFFER..=EXTENT + BUFFER).contains(&py) {
             let tags = push_feature_tags(feat, &mut pt_keys, &mut pt_key_idx, &mut pt_values, &mut pt_val_idx);
             let mut fbuf = Vec::with_capacity(64);
             // field 1: optional uint64 id (1-based)

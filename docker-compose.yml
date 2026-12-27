@@ -1,29 +1,61 @@
+# Self-host Open Mountain Network hub in one command:
+#   SQLite (default, zero-config):  docker compose up --build
+#   PostgreSQL 17:                   docker compose --profile postgres up --build
+#
+# Optional secrets can be passed via environment variables or a local .env file:
+#   OMS_ADMIN_TOKEN=...
+#   OMS_SEED_SOURCES_JSON='[{"id":"my-app","name":"My App","kind":"app","apiKeyHash":"<sha256>"}]'
+#   OMB_SEED_ISSUERS_JSON='[{"issuerId":"0200","name":"My Org","keyId":"k1","publicKeyB64":"<b64>","apiKeyHash":"<sha256>"}]'
+
 services:
   hub:
     build: .
     ports:
       - "8080:8080"
     environment:
-      - PORT=8080
-      - DATABASE_URL=${DATABASE_URL:-}
-      - OMS_DB_PATH=/data/oms.db
-      - OMS_ADMIN_TOKEN=${OMS_ADMIN_TOKEN:-}
-      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-http://localhost:8080}
+      PORT: "8080"
+      OMS_DB_PATH: "/data/oms.db"
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://localhost:8080}"
+      OMS_ADMIN_TOKEN: "${OMS_ADMIN_TOKEN:-}"
+      OMS_SEED_SOURCES_JSON: "${OMS_SEED_SOURCES_JSON:-}"
+      OMB_SEED_ISSUERS_JSON: "${OMB_SEED_ISSUERS_JSON:-}"
     volumes:
-      - oms-data:/data
+      - oms_data:/data
     restart: unless-stopped
 
   postgres:
+    profiles: ["postgres"]
     image: postgres:17-alpine
-    profiles: ["pg"]
     environment:
-      - POSTGRES_DB=omn
-      - POSTGRES_USER=omn
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-omn-local-dev}
+      POSTGRES_USER: "${POSTGRES_USER:-omn}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-omn_local_dev}"
+      POSTGRES_DB: "${POSTGRES_DB:-omn}"
     volumes:
-      - pg-data:/var/lib/postgresql/data
+      - oms_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-omn} -d ${POSTGRES_DB:-omn}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  hub-postgres:
+    profiles: ["postgres"]
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-omn}:${POSTGRES_PASSWORD:-omn_local_dev}@postgres:5432/${POSTGRES_DB:-omn}"
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-http://localhost:8080}"
+      OMS_ADMIN_TOKEN: "${OMS_ADMIN_TOKEN:-}"
+      OMS_SEED_SOURCES_JSON: "${OMS_SEED_SOURCES_JSON:-}"
+      OMB_SEED_ISSUERS_JSON: "${OMB_SEED_ISSUERS_JSON:-}"
     restart: unless-stopped
 
 volumes:
-  oms-data:
-  pg-data:
+  oms_data:
+  oms_pg:
