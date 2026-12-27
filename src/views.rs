@@ -336,7 +336,7 @@ pub fn render_home_page(locale: Locale, github_repo_url: &str, stats: &HubStats)
         what_p = tx(
             locale,
             "登山道などの静かな地図は OpenStreetMap に任せ、その上に不足している「生きた安全情報」を重ねます。①普段の山行ログから約11m四方の実測電波マップ（OMS）を育てて誰でも使えるパブリックデータにすること、②誰の位置も運営者すら見られない暗号化方式で、アプリや専用端末を越えて圏外のすれ違い記録を届け合う共通ハブ（OMB）を広げること——この2つを中立に育てていくのが目標です。",
-            "Instead of duplicating OpenStreetMap trails, we focus on two live safety layers: (1) Open Mountain Signal (OMS), an ~11m real-world cellular coverage map built from anonymized hike logs and published under CC BY 4.0 (credit: © Open Mountain Network (OMS)); and (2) Open Mountain Beacon (OMB), an end-to-end encrypted blind relay so different apps and hardware beacons can interoperate off-grid without exposing anyone's location.",
+            "Instead of duplicating OpenStreetMap trails, we focus on two live safety layers: (1) Open Mountain Signal (OMS), an ~11m real-world cellular coverage map built from anonymized hike logs and published under CC BY 4.0 (credit: © Open Mountain Signal, short: © OMS); and (2) Open Mountain Beacon (OMB), an end-to-end encrypted blind relay so different apps and hardware beacons can interoperate off-grid without exposing anyone's location.",
         ),
         osm_desc = tx(
             locale,
@@ -358,8 +358,8 @@ pub fn render_home_page(locale: Locale, github_repo_url: &str, stats: &HubStats)
         neutral_h = tx(locale, "中立性と出口の保証", "Neutrality & Open Exit"),
         neutral_p = tx(
             locale,
-            "ハブ本体は Apache-2.0 のオープンソース（単一バイナリの Rust 実装）、集約データは CC BY 4.0（クレジット表記「© Open Mountain Network (OMS)」のみ必須・Share-Alike なし）で全量エクスポート可能です。立ち上げ期は株式会社OND（IBUKI）が暫定事務局を担いますが、IBUKI も参加ソースの1つ（source_id: ibuki）として並列に扱います。",
-            "The hub server is Apache-2.0 open source (single-binary Rust) and aggregated OMS data is CC BY 4.0 (credit \"© Open Mountain Network (OMS)\", no Share-Alike) with full bulk export. OND Inc. (IBUKI) serves as the initial maintainer, while IBUKI participates as one regular source (source_id: ibuki).",
+            "ハブ本体は Apache-2.0 のオープンソース（単一バイナリの Rust 実装）、集約データは CC BY 4.0（クレジット表記「© Open Mountain Signal」または略称「© OMS」のみ必須・Share-Alike なし）で全量エクスポート可能です。立ち上げ期は株式会社OND（IBUKI）が暫定事務局を担いますが、IBUKI も参加ソースの1つ（source_id: ibuki）として並列に扱います。",
+            "The hub server is Apache-2.0 open source (single-binary Rust) and aggregated OMS data is CC BY 4.0 (credit \"© Open Mountain Signal\" or short \"© OMS\", no Share-Alike) with full bulk export. OND Inc. (IBUKI) serves as the initial maintainer, while IBUKI participates as one regular source (source_id: ibuki).",
         ),
         scale_h = tx(locale, "世界規模に伸びる高スループット設計", "Planet-Scale High-Throughput Core"),
         scale_p = tx(
@@ -1440,7 +1440,7 @@ id     = "oms:" + latIdx + ":" + lonIdx
         gh = esc(github_repo_url),
         s1_h = tx(locale, "理念と役割分担", "Philosophy & Scope"),
         s1_p1 = tx(locale, "キャリア公式エリア図はシミュレーションベースであり、深い谷・湿った樹林帯・稜線の陰などの山岳実態を反映しきれないことがあります。", "Carrier coverage maps are simulation-based and often miss deep valleys, wet canopy, and ridge shadows."),
-        s1_p2 = tx(locale, "静的な登山道の「線」は OpenStreetMap (OSM) に委ね、OMS は「実際にどの尾根・谷で電波が届いたか（確認済み圏外を含む）」という安全レイヤーを CC BY 4.0（クレジット表記「© Open Mountain Network (OMS)」）で開きます。", "Static trail geometry stays in OpenStreetMap (OSM). OMS publishes real-world cellular reachability — including confirmed offline zones — under CC BY 4.0 (credit: \"© Open Mountain Network (OMS)\")."),
+        s1_p2 = tx(locale, "静的な登山道の「線」は OpenStreetMap (OSM) に委ね、OMS は「実際にどの尾根・谷で電波が届いたか（確認済み圏外を含む）」という安全レイヤーを CC BY 4.0（クレジット表記「© Open Mountain Signal」／略称「© OMS」）で開きます。", "Static trail geometry stays in OpenStreetMap (OSM). OMS publishes real-world cellular reachability — including confirmed offline zones — under CC BY 4.0 (credit: \"© Open Mountain Signal\" or short \"© OMS\")."),
         s2_h = tx(locale, "メッシュ定義（0.0001°）", "Grid Definition (0.0001°)"),
         s2_p = tx(locale, "WGS84 座標を 0.0001°（緯度約 11m × 経度約 9m）で量子化し、書き込み時に ZXY ズームピラミッド（z2/z5/z8/z11）へも同時ロールアップします。", "WGS84 coordinates are quantized to 0.0001° (~11m × ~9m) and atomically rolled up into ZXY zoom pyramid tables (z2/z5/z8/z11) on write."),
         s3_h = tx(locale, "端末計測の仕組み（OS 制約への対応）", "Mobile Measurement Architecture"),

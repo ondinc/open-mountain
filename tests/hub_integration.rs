@@ -1174,7 +1174,8 @@ async fn test_ltem_separation_and_network_filtering() {
     assert!(!html.contains("data-viz=\"dots\""));
     assert!(html.contains("CC BY 4.0"));
     assert!(!html.contains("CC0-1.0"));
-    assert!(html.contains("compact: false"));
+    assert!(html.contains("compact: true"));
+    assert!(html.contains("© Open Mountain Signal"));
     assert!(html.contains("visualizePitch: true"));
     assert!(html.contains("setTerrain"));
 

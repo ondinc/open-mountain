@@ -36,7 +36,7 @@
   var clickSeq = 0;
 
   function omsPngTileUrl() {
-    var qs = '?s=5&carrier=' + encodeURIComponent(currentCarrier)
+    var qs = '?s=6&carrier=' + encodeURIComponent(currentCarrier)
       + '&network=' + encodeURIComponent(currentNetwork)
       + '&radio=' + encodeURIComponent(currentRadio)
       + (tileRevision > 0 ? '&v=' + tileRevision : '');
@@ -99,13 +99,25 @@
     maxPitch: 75,
     attributionControl: false
   });
-  map.addControl(
-    new maplibregl.AttributionControl({
-      compact: false,
-      customAttribution: '<a href="https://openmountain.org/signal" target="_blank" rel="noopener">© Open Mountain Network (OMS) · CC BY 4.0</a>'
-    }),
-    'bottom-right'
-  );
+  var attribCtrl = new maplibregl.AttributionControl({
+    compact: true,
+    customAttribution: '<a href="https://openmountain.org/signal" target="_blank" rel="noopener">© Open Mountain Signal</a>'
+  });
+  map.addControl(attribCtrl, 'bottom-right');
+  var attribInitExpanded = false;
+  function expandAttributionOnce() {
+    if (attribInitExpanded) return;
+    var el = map.getContainer().querySelector('.maplibregl-ctrl-attrib');
+    if (!el) return;
+    attribInitExpanded = true;
+    el.classList.add('maplibregl-compact-show');
+    if (el.tagName === 'DETAILS') {
+      el.open = true;
+    } else {
+      el.setAttribute('open', '');
+    }
+  }
+  requestAnimationFrame(expandAttributionOnce);
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
   if (typeof maplibregl.GlobeControl === 'function') {
     map.addControl(new maplibregl.GlobeControl(), 'top-right');
@@ -133,11 +145,20 @@
     }
   }
 
-  function findFirstSymbolLayerId() {
+  function findFirstLabelLayerAfterGeometry() {
     var styleLayers = (map.getStyle() && map.getStyle().layers) || [];
+    var lastGeomIdx = -1;
     for (var i = 0; i < styleLayers.length; i += 1) {
-      if (styleLayers[i] && styleLayers[i].type === 'symbol') {
-        return styleLayers[i].id;
+      var l = styleLayers[i];
+      if (!l) continue;
+      if (l.id && l.id.indexOf('oms-') === 0) continue;
+      if (l.type !== 'symbol') {
+        lastGeomIdx = i;
+      }
+    }
+    for (var j = lastGeomIdx + 1; j < styleLayers.length; j += 1) {
+      if (styleLayers[j] && styleLayers[j].type === 'symbol') {
+        return styleLayers[j].id;
       }
     }
     return undefined;
@@ -173,7 +194,7 @@
     if (currentBasemap !== 'topo') return;
     var dark = isDark();
     var beforeRoad = map.getLayer('road_service_track') ? 'road_service_track' : undefined;
-    var firstSymbol = findFirstSymbolLayerId();
+    var firstSymbol = findFirstLabelLayerAfterGeometry();
 
     if (demSource) {
       try {
@@ -359,9 +380,9 @@
     var opacity = currentBasemap === 'opentopomap'
       ? (dark ? 0.96 : 0.90)
       : (dark ? 1.0 : 0.96);
-    // Trails were inserted before firstSymbol, so placing coverage right before
-    // firstSymbol renders: terrain & trails < coverage < place/elevation labels.
-    var beforeId = currentBasemap === 'opentopomap' ? undefined : findFirstSymbolLayerId();
+    // Trails were inserted before firstLabelAfterGeom, so placing coverage right before
+    // it renders: terrain, buildings & trails < coverage < POI/place/elevation labels.
+    var beforeId = currentBasemap === 'opentopomap' ? undefined : findFirstLabelLayerAfterGeometry();
     map.addLayer(
       {
         id: 'oms-coverage-raster',
@@ -444,7 +465,10 @@
 
   map.on('pitch', syncTerrainForPitch);
   map.on('zoomend', syncTerrainForPitch);
-  map.on('load', refreshStats);
+  map.on('load', function () {
+    expandAttributionOnce();
+    refreshStats();
+  });
 
   // Fullscreen map mode (desktop & iOS Safari compatible)
   var mapShell = document.getElementById('oms-map-shell');

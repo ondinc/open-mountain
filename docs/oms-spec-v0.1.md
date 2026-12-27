@@ -1,7 +1,7 @@
 # Open Mountain Signal (OMS) v0.1 Specification (Hub Edition)
 
 - **Version**: `0.1`
-- **Data License**: [`CC BY 4.0`](https://creativecommons.org/licenses/by/4.0/) (Credit: `© Open Mountain Network (OMS)`)
+- **Data License**: [`CC BY 4.0`](https://creativecommons.org/licenses/by/4.0/) (Credit: `© Open Mountain Signal`, short: `© OMS`)
 - **Hub Software License**: [`Apache-2.0`](../LICENSE)
 
 ## 1. Purpose

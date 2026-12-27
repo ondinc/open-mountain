@@ -40,24 +40,60 @@ pub fn tile_margin_degrees(z: u8) -> f64 {
     ((tile_disk_radius_px(z) + 2.0) / (TILE_IMG_SIZE as f64)) * (360.0 / n)
 }
 
-/// Returns `(draw_priority, [R, G, B])`.
-/// Drawn in ascending priority order so weak/poor/offline zones paint cleanly
-/// on top of good zones with pure, vivid colors (never muddy brown).
-fn classify_color_priority(f: &OmsGeoJsonFeature) -> (u8, [u8; 3]) {
+/// Continuous quality score `[0.0, 1.0]` matching the 5-step legend palette.
+fn feature_quality_score(f: &OmsGeoJsonFeature) -> f32 {
     let p = &f.properties;
     match p.status {
-        "offline" => (5, [220, 38, 38]), // #dc2626
-        "weak" if p.reachable_rate < 0.5 => (4, [234, 88, 12]), // #ea580c
-        "weak" => (3, [234, 179, 8]), // #eab308
+        "offline" => 0.00,
+        "weak" if p.reachable_rate < 0.5 => 0.22,
+        "weak" => 0.45,
         "good"
             if p.avg_dbm.is_some_and(|d| d >= -85)
                 || p.avg_level.is_some_and(|l| l >= 3.5) =>
         {
-            (2, [21, 128, 61]) // #15803d
+            1.00
         }
-        "good" => (1, [34, 197, 94]), // #22c55e
-        _ => (0, [115, 115, 115]),    // #737373
+        "good" => 0.78,
+        _ => 0.50,
     }
+}
+
+/// Log-capped sample weight so well-measured cells carry fair authority over
+/// single stray readings without a single mega-cell erasing neighbors.
+#[inline]
+fn feature_sample_weight(f: &OmsGeoJsonFeature) -> f32 {
+    let n = f.properties.sample_count.max(1) as f32;
+    (1.0 + n.ln()).min(6.0)
+}
+
+/// Piecewise-linear interpolation across the 5 exact legend colors:
+/// - `0.00` offline: `#dc2626`
+/// - `0.22` poor:    `#ea580c`
+/// - `0.45` weak:    `#eab308`
+/// - `0.78` good:    `#22c55e`
+/// - `1.00` strong:  `#15803d`
+fn quality_to_rgb(q: f32) -> [u8; 3] {
+    const STOPS: &[(f32, [f32; 3])] = &[
+        (0.00, [220.0, 38.0, 38.0]),
+        (0.22, [234.0, 88.0, 12.0]),
+        (0.45, [234.0, 179.0, 8.0]),
+        (0.78, [34.0, 197.0, 94.0]),
+        (1.00, [21.0, 128.0, 61.0]),
+    ];
+    let qc = q.clamp(0.0, 1.0);
+    for w in STOPS.windows(2) {
+        let (q0, c0) = w[0];
+        let (q1, c1) = w[1];
+        if qc <= q1 {
+            let t = ((qc - q0) / (q1 - q0)).clamp(0.0, 1.0);
+            return [
+                (c0[0] + (c1[0] - c0[0]) * t).round().clamp(0.0, 255.0) as u8,
+                (c0[1] + (c1[1] - c0[1]) * t).round().clamp(0.0, 255.0) as u8,
+                (c0[2] + (c1[2] - c0[2]) * t).round().clamp(0.0, 255.0) as u8,
+            ];
+        }
+    }
+    [21, 128, 61]
 }
 
 /// Project WGS84 (lon, lat) into tile image coordinates `[0, 512)` for Web Mercator tile `(z, x, y)`.
@@ -96,33 +132,31 @@ fn render_rgba(z: u8, x: u32, y: u32, features: &[OmsGeoJsonFeature]) -> Option<
     let r = tile_disk_radius_px(z);
     let r_inner = (r - 0.5).max(0.0);
     let r_outer = r + 0.5;
-    let r_inner_sq = r_inner * r_inner;
     let r_outer_sq = r_outer * r_outer;
     let size_f = TILE_IMG_SIZE as f64;
     let max_coord = (TILE_IMG_SIZE - 1) as f64;
 
-    let mut draw_list: Vec<(u8, [u8; 3], f64, f64)> = Vec::with_capacity(features.len());
+    let mut draw_list: Vec<(f32, f32, f64, f64)> = Vec::with_capacity(features.len());
     for feat in features {
         let [lon, lat] = feat.geometry.coordinates;
         let (cx, cy) = project_to_img(lon, lat, z, x, y);
         if cx + r_outer < 0.0 || cx - r_outer >= size_f || cy + r_outer < 0.0 || cy - r_outer >= size_f {
             continue;
         }
-        let (prio, rgb) = classify_color_priority(feat);
-        draw_list.push((prio, rgb, cx, cy));
+        draw_list.push((feature_quality_score(feat), feature_sample_weight(feat), cx, cy));
     }
 
     if draw_list.is_empty() {
         return None;
     }
 
-    draw_list.sort_unstable_by_key(|item| item.0);
-
+    // Order-independent accumulation: prevents a few stray weak points from painting over strong areas.
     let pixel_count = TILE_IMG_SIZE * TILE_IMG_SIZE;
-    let mut rgb_buf = vec![0u8; pixel_count * 3];
+    let mut score_sum = vec![0.0f32; pixel_count];
+    let mut weight_sum = vec![0.0f32; pixel_count];
     let mut hits = vec![0.0f32; pixel_count];
 
-    for (_prio, rgb, cx, cy) in draw_list {
+    for (q, w, cx, cy) in draw_list {
         let y0 = (cy - r_outer).floor().max(0.0) as usize;
         let y1 = (cy + r_outer).ceil().min(max_coord) as usize;
         let x0 = (cx - r_outer).floor().max(0.0) as usize;
@@ -138,37 +172,22 @@ fn render_rgba(z: u8, x: u32, y: u32, features: &[OmsGeoJsonFeature]) -> Option<
                 if d2 > r_outer_sq {
                     continue;
                 }
-                let idx = row_off + px;
-                let p = idx * 3;
-                if d2 <= r_inner_sq {
-                    // Pure color overwrite keeps critical weak/offline hues vivid.
-                    rgb_buf[p] = rgb[0];
-                    rgb_buf[p + 1] = rgb[1];
-                    rgb_buf[p + 2] = rgb[2];
-                    hits[idx] += 1.0;
+                let d = d2.sqrt();
+                let cov = if d <= r_inner {
+                    1.0f32
                 } else {
-                    let cov = (r_outer - d2.sqrt()).clamp(0.0, 1.0) as f32;
-                    if cov <= 0.0 {
-                        continue;
-                    }
-                    if hits[idx] <= 0.0 {
-                        rgb_buf[p] = rgb[0];
-                        rgb_buf[p + 1] = rgb[1];
-                        rgb_buf[p + 2] = rgb[2];
-                    } else {
-                        let inv = 1.0 - cov;
-                        rgb_buf[p] = (rgb[0] as f32 * cov + rgb_buf[p] as f32 * inv)
-                            .round()
-                            .clamp(0.0, 255.0) as u8;
-                        rgb_buf[p + 1] = (rgb[1] as f32 * cov + rgb_buf[p + 1] as f32 * inv)
-                            .round()
-                            .clamp(0.0, 255.0) as u8;
-                        rgb_buf[p + 2] = (rgb[2] as f32 * cov + rgb_buf[p + 2] as f32 * inv)
-                            .round()
-                            .clamp(0.0, 255.0) as u8;
-                    }
-                    hits[idx] += cov;
+                    (r_outer - d).clamp(0.0, 1.0) as f32
+                };
+                if cov <= 0.0 {
+                    continue;
                 }
+                let norm = (d / r_outer) as f32;
+                let radial = (1.0 - 0.40 * norm * norm).max(0.25);
+                let contrib = w * cov * radial;
+                let idx = row_off + px;
+                score_sum[idx] += q * contrib;
+                weight_sum[idx] += contrib;
+                hits[idx] += cov;
             }
         }
     }
@@ -176,14 +195,16 @@ fn render_rgba(z: u8, x: u32, y: u32, features: &[OmsGeoJsonFeature]) -> Option<
     let mut rgba = vec![0u8; pixel_count * 4];
     for idx in 0..pixel_count {
         let h = hits[idx];
-        if h <= 0.0 {
+        let ws = weight_sum[idx];
+        if h <= 0.0 || ws <= 0.0 {
             continue;
         }
-        let p = idx * 3;
+        let avg_q = (score_sum[idx] / ws).clamp(0.0, 1.0);
+        let rgb = quality_to_rgb(avg_q);
         let off = idx * 4;
-        rgba[off] = rgb_buf[p];
-        rgba[off + 1] = rgb_buf[p + 1];
-        rgba[off + 2] = rgb_buf[p + 2];
+        rgba[off] = rgb[0];
+        rgba[off + 1] = rgb[1];
+        rgba[off + 2] = rgb[2];
         rgba[off + 3] = (hit_count_to_alpha(h) * 255.0).round().clamp(0.0, 255.0) as u8;
     }
 
@@ -241,7 +262,8 @@ fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Encodes OMS features as a crisp 512×512 RGBA PNG coverage tile with capped overlap deepening.
+/// Encodes OMS features as a crisp 512×512 RGBA PNG coverage tile with
+/// sample-weighted fair color blending and capped overlap deepening.
 /// Returns an empty `Vec<u8>` when no feature draws inside the tile bounds (serve as `204 No Content`).
 pub fn encode_oms_png(z: u8, x: u32, y: u32, features: &[OmsGeoJsonFeature]) -> Vec<u8> {
     let Some(rgba) = render_rgba(z, x, y, features) else {
@@ -255,7 +277,14 @@ mod tests {
     use super::*;
     use crate::oms::{OmsFeatureProperties, OmsGeoJsonGeometry};
 
-    fn make_feature(lon: f64, lat: f64, status: &'static str, rate: f64, avg_dbm: Option<i64>) -> OmsGeoJsonFeature {
+    fn make_feature(
+        lon: f64,
+        lat: f64,
+        status: &'static str,
+        rate: f64,
+        avg_dbm: Option<i64>,
+        sample_count: i64,
+    ) -> OmsGeoJsonFeature {
         OmsGeoJsonFeature {
             feat_type: "Feature",
             geometry: OmsGeoJsonGeometry {
@@ -269,7 +298,7 @@ mod tests {
                 carrier: "all".to_string(),
                 status,
                 confidence: "high",
-                sample_count: 10,
+                sample_count,
                 reachable_rate: rate,
                 avg_dbm,
                 avg_level: None,
@@ -293,33 +322,51 @@ mod tests {
     }
 
     #[test]
-    fn single_and_overlapping_alpha_capped_with_priority_color() {
-        let good = make_feature(135.7985, 35.0262, "good", 1.0, Some(-95));
-        let offline = make_feature(135.7985, 35.0262, "offline", 0.0, None);
+    fn fair_sample_weighting_order_independence_and_alpha_cap() {
+        let good = make_feature(135.7985, 35.0262, "good", 1.0, Some(-95), 20);
+        let weak_stray = make_feature(135.7985, 35.0262, "weak", 0.7, Some(-110), 1);
+        let offline = make_feature(135.7985, 35.0262, "offline", 0.0, None, 10);
         let off = center_px(135.7985, 35.0262);
 
-        // Single hit -> ~54% opacity (~138)
+        // Single good -> exact good green [34, 197, 94] and ~54% alpha (~138)
         let rgba1 = render_rgba(13, 7186, 3244, &[good.clone()]).unwrap();
         assert_eq!(&rgba1[off..off + 3], &[34, 197, 94]);
         assert!((130..=145).contains(&rgba1[off + 3]), "got alpha {}", rgba1[off + 3]);
 
-        // Two hits (good + offline) -> pure red [220, 38, 38] and deeper ~69% (~175)
-        let rgba2 = render_rgba(13, 7186, 3244, &[offline.clone(), good.clone()]).unwrap();
-        assert_eq!(&rgba2[off..off + 3], &[220, 38, 38]);
-        assert!((170..=182).contains(&rgba2[off + 3]), "got alpha {}", rgba2[off + 3]);
+        // Single offline -> exact red [220, 38, 38]
+        let rgba_off = render_rgba(13, 7186, 3244, &[offline.clone()]).unwrap();
+        assert_eq!(&rgba_off[off..off + 3], &[220, 38, 38]);
 
-        // 10 stacked hits -> capped asymptotically at ~82% (<= 212, never opaque 255)
+        // Fair weighting: 5 good (20 samples each) + 1 weak stray (1 sample) stays clearly green
+        let mut mixed = vec![good.clone(); 5];
+        mixed.push(weak_stray.clone());
+        let rgba_mixed = render_rgba(13, 7186, 3244, &mixed).unwrap();
+        assert!(
+            rgba_mixed[off + 1] > rgba_mixed[off] + 100,
+            "expected green to dominate stray weak point, got rgb={:?}",
+            &rgba_mixed[off..off + 3]
+        );
+
+        // Real dead zone: 3 offline cells stay pure red with deepened capped alpha
+        let rgba_dead = render_rgba(13, 7186, 3244, &[offline.clone(), offline.clone(), offline.clone()]).unwrap();
+        assert_eq!(&rgba_dead[off..off + 3], &[220, 38, 38]);
+        assert!(rgba_dead[off + 3] > 180 && rgba_dead[off + 3] <= 212);
+
+        // Order independence: [good, weak] == [weak, good]
+        let a = render_rgba(13, 7186, 3244, &[good.clone(), weak_stray.clone()]).unwrap();
+        let b = render_rgba(13, 7186, 3244, &[weak_stray, good.clone()]).unwrap();
+        assert_eq!(a, b);
+
+        // 10 stacked hits -> asymptotically capped <= 212 (never opaque 255)
         let stack = vec![good.clone(); 10];
         let rgba10 = render_rgba(13, 7186, 3244, &stack).unwrap();
-        assert!(rgba10[off + 3] > rgba2[off + 3]);
+        assert!(rgba10[off + 3] > rgba1[off + 3]);
         assert!(rgba10[off + 3] <= 212, "alpha exceeded cap: {}", rgba10[off + 3]);
 
-        // Valid PNG signature & non-empty bytes
+        // Valid PNG signature & out-of-bounds empty tile
         let png = encode_oms_png(13, 7186, 3244, &[good, offline]);
         assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
         assert!(png.len() > 64);
-
-        // Out-of-bounds tile returns empty bytes (204 No Content)
-        assert!(encode_oms_png(13, 0, 0, &[make_feature(135.7985, 35.0262, "good", 1.0, None)]).is_empty());
+        assert!(encode_oms_png(13, 0, 0, &[make_feature(135.7985, 35.0262, "good", 1.0, None, 1)]).is_empty());
     }
 }

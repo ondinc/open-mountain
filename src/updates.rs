@@ -25,8 +25,8 @@ pub const UPDATES: &[UpdateItem] = &[
         tag: "OMS",
         title_ja: "OMS ライセンスを CC BY 4.0 へ変更、公式 PNG タイル＋軽量 MVT の二本立て配信と 3D 地形表示に対応",
         title_en: "Updated OMS license to CC BY 4.0, added styled PNG + lean MVT dual tiles and 3D terrain on tilt",
-        summary_ja: "OMS 公開データのライセンスを CC BY 4.0（クレジット表記「© Open Mountain Network (OMS)」のみ必須、Share-Alike なし）へ更新しました。あわせて、そのまま貼れる公式 Retina .png カバレッジタイル（上限付き重なり濃淡・トレイル手前＆地名ラベルの下）と加工向けの軽量点専用 .mvt の二本立て配信、地図を傾けた際の自動 3D 地形表示、右下帰属表示の常時展開に対応しました。",
-        summary_en: "Updated the OMS data license to CC BY 4.0 (attribution \"© Open Mountain Network (OMS)\", no Share-Alike). Added dual OSM-style tile delivery—official Retina .png coverage tiles (capped overlap deepening, above trails and below labels) alongside lean point-only .mvt vector tiles—plus automatic 3D terrain on tilt and always-open map attribution.",
+        summary_ja: "OMS 公開データのライセンスを CC BY 4.0（クレジット表記「© Open Mountain Signal」／略称「© OMS」のみ必須、Share-Alike なし）へ更新しました。あわせて、そのまま貼れる公式 Retina .png カバレッジタイル（サンプル数加重平均・上限付き重なり濃淡・3D建物＆トレイル手前＆地名ラベル下）と加工向けの軽量点専用 .mvt の二本立て配信、地図を傾けた際の自動 3D 地形表示、初期展開・折りたたみ可能な右下 i クレジットに対応しました。",
+        summary_en: "Updated the OMS data license to CC BY 4.0 (credit \"© Open Mountain Signal\" or short \"© OMS\", no Share-Alike). Added dual OSM-style tile delivery—official Retina .png coverage tiles (sample-weighted fair colors, capped overlap deepening, above 3D buildings/trails and below labels) alongside lean point-only .mvt vector tiles—plus automatic 3D terrain on tilt and collapsible default-open attribution.",
         href: Some("/signal"),
     },
     UpdateItem {
