@@ -1565,7 +1565,7 @@ async fn test_postgres_end_to_end_when_configured() {
         )
         .await
         .unwrap();
-    assert_eq!(r_post_omb.status(), StatusCode::OK);
+    assert_eq!(r_post_omb.status(), StatusCode::ACCEPTED);
 
     let pulled = body_json(
         app.oneshot(
