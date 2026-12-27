@@ -28,17 +28,63 @@
   };
 
   var currentCarrier = 'all';
-  var currentNetwork = 'smartphone';
+  var currentNetwork = 'all';
+  var currentRadio = 'all';
+  var currentBasemap = 'topo';
   var activeProjection = 'globe';
   var lastGeoJson = { type: 'FeatureCollection', features: [] };
+
+  var demSource = null;
+  if (typeof mlcontour !== 'undefined' && mlcontour.DemSource) {
+    try {
+      demSource = new mlcontour.DemSource({
+        url: 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png',
+        encoding: 'terrarium',
+        maxzoom: 13,
+        worker: true,
+        cacheSize: 100,
+        timeoutMs: 10000
+      });
+      demSource.setupMaplibre(maplibregl);
+    } catch (e) {
+      demSource = null;
+    }
+  }
 
   function isDark() {
     return document.documentElement.dataset.theme === 'dark';
   }
 
+  function styleForBasemap(basemap, dark) {
+    if (basemap === 'opentopomap') {
+      return {
+        version: 8,
+        glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+        sources: {
+          opentopomap: {
+            type: 'raster',
+            tiles: ['https://tile.opentopomap.org/{z}/{x}/{y}.png'],
+            tileSize: 256,
+            maxzoom: 17,
+            attribution: 'Map data: &copy; OpenStreetMap contributors, SRTM | Map style: &copy; OpenTopoMap (CC-BY-SA)'
+          }
+        },
+        layers: [
+          {
+            id: 'opentopomap',
+            type: 'raster',
+            source: 'opentopomap',
+            paint: dark ? { 'raster-brightness-max': 0.72, 'raster-saturation': -0.15 } : {}
+          }
+        ]
+      };
+    }
+    return dark ? DARK_STYLE : LIGHT_STYLE;
+  }
+
   var map = new maplibregl.Map({
     container: 'oms-map',
-    style: isDark() ? DARK_STYLE : LIGHT_STYLE,
+    style: styleForBasemap(currentBasemap, isDark()),
     center: REGIONS.global.center,
     zoom: REGIONS.global.zoom,
     attributionControl: true
@@ -66,6 +112,169 @@
         map.setSky({
           'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, isDark() ? 0.65 : 0.72, 4, 0]
         });
+      } catch (e) {}
+    }
+  }
+
+  function ensureTopoOverlays() {
+    if (currentBasemap !== 'topo') return;
+    var dark = isDark();
+    var beforeRoad = map.getLayer('road_service_track') ? 'road_service_track' : undefined;
+
+    if (demSource) {
+      try {
+        if (!map.getSource('oms-dem')) {
+          map.addSource('oms-dem', {
+            type: 'raster-dem',
+            tiles: [demSource.sharedDemProtocolUrl],
+            encoding: 'terrarium',
+            tileSize: 256,
+            maxzoom: 13
+          });
+        }
+        if (!map.getLayer('oms-hillshade')) {
+          map.addLayer(
+            {
+              id: 'oms-hillshade',
+              type: 'hillshade',
+              source: 'oms-dem',
+              paint: {
+                'hillshade-exaggeration': dark ? 0.35 : 0.45,
+                'hillshade-shadow-color': dark ? '#000000' : '#4a5568',
+                'hillshade-highlight-color': dark ? '#525252' : '#ffffff',
+                'hillshade-accent-color': dark ? '#262626' : '#8b9d83'
+              }
+            },
+            beforeRoad
+          );
+        }
+      } catch (e) {}
+
+      try {
+        if (!map.getSource('oms-contours')) {
+          map.addSource('oms-contours', {
+            type: 'vector',
+            tiles: [
+              demSource.contourProtocolUrl({
+                multiplier: 1,
+                thresholds: {
+                  10: [200, 1000],
+                  11: [100, 500],
+                  12: [50, 200],
+                  13: [20, 100],
+                  14: [10, 50]
+                },
+                contourLayer: 'contours',
+                elevationKey: 'ele',
+                levelKey: 'level',
+                extent: 4096,
+                buffer: 1
+              })
+            ],
+            maxzoom: 15
+          });
+        }
+        if (!map.getLayer('oms-contour-lines')) {
+          map.addLayer(
+            {
+              id: 'oms-contour-lines',
+              type: 'line',
+              source: 'oms-contours',
+              'source-layer': 'contours',
+              minzoom: 10,
+              paint: {
+                'line-color': dark ? 'rgba(205, 190, 165, 0.28)' : 'rgba(120, 88, 52, 0.42)',
+                'line-width': ['match', ['get', 'level'], 1, 1.15, 0.55]
+              }
+            },
+            beforeRoad
+          );
+        }
+        if (!map.getLayer('oms-contour-labels')) {
+          map.addLayer({
+            id: 'oms-contour-labels',
+            type: 'symbol',
+            source: 'oms-contours',
+            'source-layer': 'contours',
+            minzoom: 11,
+            filter: ['>', ['get', 'level'], 0],
+            layout: {
+              'symbol-placement': 'line',
+              'text-size': 10,
+              'text-field': ['concat', ['number-format', ['get', 'ele'], {}], 'm'],
+              'text-font': ['Noto Sans Bold']
+            },
+            paint: {
+              'text-color': dark ? '#d6ccb8' : '#6b4e2e',
+              'text-halo-color': dark ? 'rgba(12, 12, 12, 0.85)' : 'rgba(255, 255, 255, 0.85)',
+              'text-halo-width': 1.2
+            }
+          });
+        }
+      } catch (e) {}
+    }
+
+    if (map.getSource('openmaptiles')) {
+      try {
+        if (!map.getLayer('oms-trails-track')) {
+          map.addLayer({
+            id: 'oms-trails-track',
+            type: 'line',
+            source: 'openmaptiles',
+            'source-layer': 'transportation',
+            minzoom: 10,
+            filter: [
+              'all',
+              ['==', ['get', 'class'], 'track'],
+              ['match', ['geometry-type'], ['LineString', 'MultiLineString'], true, false]
+            ],
+            paint: {
+              'line-color': dark ? '#d4a373' : '#8a5a2b',
+              'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.9, 14, 1.8],
+              'line-dasharray': [4, 2],
+              'line-opacity': 0.88
+            }
+          });
+        }
+        if (!map.getLayer('oms-trails-path-casing')) {
+          map.addLayer({
+            id: 'oms-trails-path-casing',
+            type: 'line',
+            source: 'openmaptiles',
+            'source-layer': 'transportation',
+            minzoom: 10,
+            filter: [
+              'all',
+              ['==', ['get', 'class'], 'path'],
+              ['match', ['geometry-type'], ['LineString', 'MultiLineString'], true, false]
+            ],
+            paint: {
+              'line-color': dark ? 'rgba(12, 12, 12, 0.75)' : 'rgba(255, 255, 255, 0.82)',
+              'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2.2, 14, 3.6],
+              'line-opacity': 0.9
+            }
+          });
+        }
+        if (!map.getLayer('oms-trails-path')) {
+          map.addLayer({
+            id: 'oms-trails-path',
+            type: 'line',
+            source: 'openmaptiles',
+            'source-layer': 'transportation',
+            minzoom: 10,
+            filter: [
+              'all',
+              ['==', ['get', 'class'], 'path'],
+              ['match', ['geometry-type'], ['LineString', 'MultiLineString'], true, false]
+            ],
+            paint: {
+              'line-color': dark ? '#fbbf24' : '#9a3412',
+              'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.1, 14, 2.1],
+              'line-dasharray': [3, 2],
+              'line-opacity': 0.95
+            }
+          });
+        }
       } catch (e) {}
     }
   }
@@ -116,12 +325,21 @@
   }
 
   async function refreshStats() {
+    var cc = document.getElementById('map-cell-count');
+    var sc = document.getElementById('map-sample-count');
+    if (currentRadio !== 'all') {
+      var feats = Array.isArray(lastGeoJson.features) ? lastGeoJson.features : [];
+      var sumSamples = feats.reduce(function (acc, f) {
+        return acc + Number((f && f.properties && f.properties.sampleCount) || 0);
+      }, 0);
+      if (cc) cc.textContent = Number(feats.length).toLocaleString();
+      if (sc) sc.textContent = Number(sumSamples).toLocaleString();
+      return;
+    }
     try {
       var res = await fetch('/api/v1/stats');
       if (!res.ok) return;
       var s = await res.json();
-      var cc = document.getElementById('map-cell-count');
-      var sc = document.getElementById('map-sample-count');
       var cells = s.totalCells || 0;
       var samples = s.totalSamples || 0;
       if (currentNetwork === 'smartphone' && typeof s.smartphoneCells === 'number') {
@@ -161,14 +379,17 @@
       var yMax = Math.min(n - 1, latToTileY(bounds.getSouth(), tileZoom));
 
       var tiles = [];
+      var qp = '?carrier=' + encodeURIComponent(currentCarrier)
+        + '&network=' + encodeURIComponent(currentNetwork)
+        + '&radio=' + encodeURIComponent(currentRadio);
       if ((xMax - xMin + 1) * (yMax - yMin + 1) <= 16 && tileZoom >= 5) {
         for (var tx = xMin; tx <= xMax; tx++) {
           for (var ty = yMin; ty <= yMax; ty++) {
-            tiles.push('/api/v1/oms/tiles/' + tileZoom + '/' + tx + '/' + ty + '.geojson?carrier=' + encodeURIComponent(currentCarrier) + '&network=' + encodeURIComponent(currentNetwork));
+            tiles.push('/api/v1/oms/tiles/' + tileZoom + '/' + tx + '/' + ty + '.geojson' + qp);
           }
         }
       } else {
-        tiles.push('/api/v1/signal.geojson?carrier=' + encodeURIComponent(currentCarrier) + '&network=' + encodeURIComponent(currentNetwork));
+        tiles.push('/api/v1/signal.geojson' + qp);
       }
 
       var responses = await Promise.all(tiles.map(function (u) {
@@ -201,6 +422,7 @@
 
   map.on('style.load', function () {
     applySkyAndProjection();
+    ensureTopoOverlays();
     ensureOmsLayers();
   });
 
@@ -254,19 +476,58 @@
       if (proj && proj.type) activeProjection = proj.type;
     } catch (e) {}
     var nextDark = ev && ev.detail ? ev.detail.theme === 'dark' : isDark();
-    map.setStyle(nextDark ? DARK_STYLE : LIGHT_STYLE);
+    map.setStyle(styleForBasemap(currentBasemap, nextDark));
   });
+
+  function syncNetworkNoteAndControls() {
+    document.querySelectorAll('.chip[data-network]').forEach(function (b) {
+      b.classList.toggle('active', (b.getAttribute('data-network') || 'all') === currentNetwork);
+    });
+    var radioSel = document.getElementById('radio-filter');
+    if (radioSel && radioSel.value !== currentRadio) {
+      radioSel.value = currentRadio;
+    }
+    var noteEl = document.getElementById('network-note');
+    if (noteEl) {
+      var showNote = currentNetwork === 'ltem' || currentNetwork === 'all' || currentRadio === 'ltem';
+      noteEl.style.display = showNote ? 'block' : 'none';
+    }
+  }
 
   document.querySelectorAll('.chip[data-network]').forEach(function (btn) {
     btn.addEventListener('click', function () {
-      document.querySelectorAll('.chip[data-network]').forEach(function (b) { b.classList.remove('active'); });
-      btn.classList.add('active');
-      currentNetwork = btn.getAttribute('data-network') || 'smartphone';
-      var noteEl = document.getElementById('network-note');
-      if (noteEl) {
-        noteEl.style.display = (currentNetwork === 'ltem' || currentNetwork === 'all') ? 'block' : 'none';
+      currentNetwork = btn.getAttribute('data-network') || 'all';
+      if (currentNetwork === 'smartphone' && currentRadio === 'ltem') {
+        currentRadio = 'all';
+      } else if (currentNetwork === 'ltem' && (currentRadio === '5g' || currentRadio === 'lte' || currentRadio === '3g')) {
+        currentRadio = 'all';
       }
+      syncNetworkNoteAndControls();
       loadViewportTiles();
+    });
+  });
+
+  document.getElementById('radio-filter')?.addEventListener('change', function () {
+    currentRadio = this.value || 'all';
+    if (currentRadio === 'ltem' && currentNetwork === 'smartphone') {
+      currentNetwork = 'all';
+    } else if ((currentRadio === '5g' || currentRadio === 'lte' || currentRadio === '3g') && currentNetwork === 'ltem') {
+      currentNetwork = 'smartphone';
+    }
+    syncNetworkNoteAndControls();
+    loadViewportTiles();
+  });
+
+  document.querySelectorAll('.chip[data-basemap]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      document.querySelectorAll('.chip[data-basemap]').forEach(function (b) { b.classList.remove('active'); });
+      btn.classList.add('active');
+      currentBasemap = btn.getAttribute('data-basemap') || 'topo';
+      try {
+        var proj = typeof map.getProjection === 'function' ? map.getProjection() : null;
+        if (proj && proj.type) activeProjection = proj.type;
+      } catch (e) {}
+      map.setStyle(styleForBasemap(currentBasemap, isDark()));
     });
   });
 

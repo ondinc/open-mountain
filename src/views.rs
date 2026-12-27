@@ -533,9 +533,9 @@ pub fn render_signal_hub_page(
       </div>
       <div class="map-toolbar">
         <div class="chips" role="group" aria-label="Network type">
-          <button type="button" class="chip active" data-network="smartphone">{net_phone}</button>
+          <button type="button" class="chip active" data-network="all">{net_all}</button>
+          <button type="button" class="chip" data-network="smartphone">{net_phone}</button>
           <button type="button" class="chip" data-network="ltem">{net_ltem}</button>
-          <button type="button" class="chip" data-network="all">{net_all}</button>
         </div>
         <div class="chips" role="group" aria-label="Region quick jump">
           <button type="button" class="chip active" data-region="global">{r_global}</button>
@@ -545,13 +545,32 @@ pub fn render_signal_hub_page(
           <button type="button" class="chip" data-region="himalaya">{r_him}</button>
           <button type="button" class="chip" data-region="oceania">{r_oc}</button>
         </div>
-        <div class="map-filter">
-          <label for="carrier-filter" class="map-filter-label">Carrier</label>
-          <select id="carrier-filter" class="map-select" aria-label="Filter by carrier">
-            <option value="all">{all_carriers}</option>
-            {observed_filter_group}
-            {carrier_opts_filter}
-          </select>
+      </div>
+      <div class="map-toolbar">
+        <div class="chips" role="group" aria-label="Base map">
+          <button type="button" class="chip active" data-basemap="topo">{bm_topo}</button>
+          <button type="button" class="chip" data-basemap="opentopomap">OpenTopoMap</button>
+          <button type="button" class="chip" data-basemap="standard">{bm_std}</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;">
+          <div class="map-filter">
+            <label for="radio-filter" class="map-filter-label">Radio</label>
+            <select id="radio-filter" class="map-select" aria-label="Filter by radio generation">
+              <option value="all">{all_radios}</option>
+              <option value="5g">5G</option>
+              <option value="lte">4G (LTE)</option>
+              <option value="ltem">LTE-M (IoT)</option>
+              <option value="3g">3G</option>
+            </select>
+          </div>
+          <div class="map-filter">
+            <label for="carrier-filter" class="map-filter-label">Carrier</label>
+            <select id="carrier-filter" class="map-select" aria-label="Filter by carrier">
+              <option value="all">{all_carriers}</option>
+              {observed_filter_group}
+              {carrier_opts_filter}
+            </select>
+          </div>
         </div>
       </div>
       <div id="oms-map" aria-label="Open Mountain Signal Global 3D Globe Map"></div>
@@ -563,7 +582,7 @@ pub fn render_signal_hub_page(
         </div>
         <span>{legend_tip}</span>
       </div>
-      <div id="network-note" class="note-line warn" style="display:none;margin-top:10px;">{net_note}</div>
+      <div id="network-note" class="note-line warn" style="display:block;margin-top:10px;">{net_note}</div>
     </section>
 
     <section class="band">
@@ -696,15 +715,18 @@ curl "{ndjson_url}?bbox=7.5,45.9,8.1,46.2&amp;stream=1"</code></pre>
         sdk_link = tx(locale, "計測 SDK (Expo)", "Expo SDK"),
         gh = esc(github_repo_url),
         map_h = tx(locale, "統合電波マップ（世界・3D地球儀）", "Combined Signal Map (Global 3D Globe)"),
-        cells = fmt_num(stats.smartphone_cells),
-        samples = fmt_num(stats.smartphone_samples),
-        net_phone = tx(locale, "スマホ (4G/5G)", "Smartphone (4G/5G)"),
-        net_ltem = tx(locale, "IBUKI端末 (LTE-M)", "IoT / LTE-M"),
+        cells = fmt_num(stats.total_cells),
+        samples = fmt_num(stats.total_samples),
         net_all = tx(locale, "すべて", "All"),
+        net_phone = tx(locale, "スマホ", "Smartphone"),
+        net_ltem = tx(locale, "IoT (LTE-M)", "IoT (LTE-M)"),
+        bm_topo = tx(locale, "地形・登山道", "Topo & Trails"),
+        bm_std = tx(locale, "標準", "Standard"),
+        all_radios = tx(locale, "すべての方式", "All radios"),
         net_note = tx(
             locale,
-            "LTE-M（IoT端末実測）は低消費電力・狭帯域通信のエリアです。一般のスマートフォンの音声通話・4G/5Gデータ通信の可否とは異なるため、登山時は必ず「スマホ (4G/5G)」表示と併せて確認してください。",
-            "LTE-M (IoT tracker measurements) reflects narrowband low-power coverage and differs from smartphone voice/4G/5G reception. Switch back to Smartphone (4G/5G) for hiker phone planning.",
+            "「すべて」と「IoT (LTE-M)」には低消費電力・狭帯域（LPWA）トラッカーの実測データが含まれます。一般のスマートフォンの音声通話・4G/5Gデータ通信より遠くまで届く傾向があるため、スマホ通信の可否確認時は「スマホ」表示や方式フィルタ（5G / 4G）と併せてご確認ください。",
+            "\"All\" and \"IoT (LTE-M)\" include narrowband LPWA tracker measurements that often reach farther than smartphone voice or 4G/5G data. Switch to \"Smartphone\" or filter by 5G / 4G (LTE) when planning hiker phone coverage.",
         ),
         r_global = tx(locale, "地球全体", "Global"),
         r_japan = tx(locale, "日本", "Japan"),
@@ -750,7 +772,8 @@ curl "{ndjson_url}?bbox=7.5,45.9,8.1,46.2&amp;stream=1"</code></pre>
     );
 
     let extra_head = r#"<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css" />
-    <script src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>"#;
+    <script src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
+    <script src="https://unpkg.com/maplibre-contour@0.2.0/dist/index.min.js"></script>"#;
     let cfg_json = serde_json::json!({
         "carrierLabels": carrier_labels,
         "initialCenter": initial_center,

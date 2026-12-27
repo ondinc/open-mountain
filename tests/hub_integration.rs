@@ -1134,13 +1134,36 @@ async fn test_ltem_separation_and_network_filtering() {
     let all_json = body_json(res_all).await;
     assert_eq!(all_json["summary"]["totalCells"], 2);
 
-    // Verify /signal page renders network toggle chips
+    // Verify GeoJSON ?radio=lte / ?radio=ltem / ?radio=5g / ?radio=3g
+    for (radio, expected_cells) in [("lte", 1), ("ltem", 1), ("5g", 0), ("3g", 0)] {
+        let res_r = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/signal.geojson?radio={radio}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res_r.status(), StatusCode::OK);
+        let r_json = body_json(res_r).await;
+        assert_eq!(r_json["summary"]["totalCells"], expected_cells, "radio={radio}");
+    }
+
+    // Verify /signal page renders neutral labels, default all, radio filter, and basemap switcher
     let page = app
         .oneshot(Request::builder().uri("/signal").body(Body::empty()).unwrap())
         .await
         .unwrap();
     assert_eq!(page.status(), StatusCode::OK);
     let html = String::from_utf8(body_bytes(page).await.to_vec()).unwrap();
+    assert!(html.contains("class=\"chip active\" data-network=\"all\""));
     assert!(html.contains("data-network=\"smartphone\""));
     assert!(html.contains("data-network=\"ltem\""));
+    assert!(html.contains("IoT (LTE-M)"));
+    assert!(!html.contains("IBUKI端末"));
+    assert!(html.contains("id=\"radio-filter\""));
+    assert!(html.contains("data-basemap=\"topo\""));
+    assert!(html.contains("maplibre-contour@0.2.0"));
 }

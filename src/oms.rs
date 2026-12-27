@@ -297,6 +297,7 @@ pub struct HubStats {
 pub struct QueryFilters {
     pub carrier: String,
     pub network: String,
+    pub radio: String,
     pub bbox: Option<(f64, f64, f64, f64)>,
     pub min_samples: i64,
     pub source: Option<String>,
@@ -351,6 +352,19 @@ pub fn normalize_network_filter(raw: Option<&str>) -> String {
     match s.trim().to_lowercase().as_str() {
         "smartphone" | "phone" | "mobile" => "smartphone".to_string(),
         "ltem" | "lte-m" | "iot" | "device" | "cat-m1" | "catm1" => "ltem".to_string(),
+        _ => "all".to_string(),
+    }
+}
+
+pub fn normalize_radio_filter(raw: Option<&str>) -> String {
+    let Some(s) = raw else {
+        return "all".to_string();
+    };
+    match s.trim().to_lowercase().as_str() {
+        "5g" | "nr" => "5g".to_string(),
+        "4g" | "lte" => "lte".to_string(),
+        "ltem" | "lte-m" | "cat-m1" | "catm1" | "iot" => "ltem".to_string(),
+        "3g" | "wcdma" | "umts" => "3g".to_string(),
         _ => "all".to_string(),
     }
 }

@@ -198,6 +198,7 @@ impl Store {
         y: u32,
         carrier: &str,
         network: &str,
+        radio: &str,
         limit: i64,
     ) -> Result<Option<(f64, Vec<RawCellRow>)>, StoreError> {
         let Some(bbox) = tile_to_bbox(z, x, y) else {
@@ -206,6 +207,7 @@ impl Store {
         let filters = QueryFilters {
             carrier: carrier.to_string(),
             network: network.to_string(),
+            radio: radio.to_string(),
             bbox: Some(bbox),
             min_samples: 1,
             source: None,
@@ -1911,6 +1913,13 @@ async fn pg_query_signal_cells(
     } else if filters.network == "smartphone" {
         conds.push("c.radio_ltem_count < c.sample_count".to_string());
     }
+    match filters.radio.as_str() {
+        "5g" => conds.push("c.radio_5g_count > 0".to_string()),
+        "lte" => conds.push("c.radio_lte_count > 0".to_string()),
+        "ltem" => conds.push("c.radio_ltem_count > 0".to_string()),
+        "3g" => conds.push("c.radio_3g_count > 0".to_string()),
+        _ => {}
+    }
     if filters.bbox.is_some() {
         conds.push(format!(
             "c.lat_idx >= ${} AND c.lat_idx <= ${} AND c.lon_idx >= ${} AND c.lon_idx <= ${}",
@@ -2011,6 +2020,13 @@ async fn sq_query_signal_cells(
         conds.push("c.radio_ltem_count > 0".to_string());
     } else if filters.network == "smartphone" {
         conds.push("c.radio_ltem_count < c.sample_count".to_string());
+    }
+    match filters.radio.as_str() {
+        "5g" => conds.push("c.radio_5g_count > 0".to_string()),
+        "lte" => conds.push("c.radio_lte_count > 0".to_string()),
+        "ltem" => conds.push("c.radio_ltem_count > 0".to_string()),
+        "3g" => conds.push("c.radio_3g_count > 0".to_string()),
+        _ => {}
     }
     if filters.bbox.is_some() {
         conds.push("c.lat_idx >= ? AND c.lat_idx <= ? AND c.lon_idx >= ? AND c.lon_idx <= ?".to_string());
