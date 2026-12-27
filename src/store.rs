@@ -246,13 +246,20 @@ impl Store {
                       s.name,
                       s.kind,
                       s.website_url,
-                      COUNT(DISTINCT (c.lat_idx::text || ':' || c.lon_idx::text)) AS cell_count,
-                      COALESCE(SUM(c.sample_count), 0)::BIGINT AS sample_count,
-                      MAX(c.last_observed_date) AS last_observed_date
+                      COALESCE(agg.cell_count, 0)::BIGINT AS cell_count,
+                      COALESCE(agg.sample_count, 0)::BIGINT AS sample_count,
+                      agg.last_observed_date
                     FROM sources s
-                    LEFT JOIN signal_cells c ON c.source_id = s.id
+                    LEFT JOIN (
+                      SELECT
+                        source_id,
+                        COUNT(DISTINCT ((lat_idx::bigint << 32) | (lon_idx::bigint & 4294967295))) AS cell_count,
+                        COALESCE(SUM(sample_count), 0)::BIGINT AS sample_count,
+                        MAX(last_observed_date) AS last_observed_date
+                      FROM signal_cells
+                      GROUP BY source_id
+                    ) agg ON agg.source_id = s.id
                     WHERE s.status = 'active'
-                    GROUP BY s.id, s.name, s.kind, s.website_url, s.created_at
                     ORDER BY sample_count DESC, s.created_at ASC
                     "#,
                 )
@@ -279,13 +286,20 @@ impl Store {
                       s.name,
                       s.kind,
                       s.website_url,
-                      COUNT(DISTINCT (c.lat_idx || ':' || c.lon_idx)) AS cell_count,
-                      COALESCE(SUM(c.sample_count), 0) AS sample_count,
-                      MAX(c.last_observed_date) AS last_observed_date
+                      COALESCE(agg.cell_count, 0) AS cell_count,
+                      COALESCE(agg.sample_count, 0) AS sample_count,
+                      agg.last_observed_date
                     FROM sources s
-                    LEFT JOIN signal_cells c ON c.source_id = s.id
+                    LEFT JOIN (
+                      SELECT
+                        source_id,
+                        COUNT(DISTINCT (lat_idx || ':' || lon_idx)) AS cell_count,
+                        COALESCE(SUM(sample_count), 0) AS sample_count,
+                        MAX(last_observed_date) AS last_observed_date
+                      FROM signal_cells
+                      GROUP BY source_id
+                    ) agg ON agg.source_id = s.id
                     WHERE s.status = 'active'
-                    GROUP BY s.id
                     ORDER BY sample_count DESC, s.created_at ASC
                     "#,
                 )

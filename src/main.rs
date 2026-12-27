@@ -71,6 +71,10 @@ async fn main() {
     };
 
     let state = AppState::new(store, config);
+    let warm_state = state.clone();
+    tokio::spawn(async move {
+        warm_state.warm_caches().await;
+    });
     let app = build_router(state);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));

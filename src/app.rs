@@ -1,15 +1,18 @@
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use tokio::sync::RwLock;
 
 use crate::batcher::{OmbWriteBatcher, OmsWriteBatcher};
 use crate::cache::{client_accepts_gzip, etag_matches, MemoryRateLimiter, SnapshotCache};
@@ -24,9 +27,9 @@ use crate::oms::{
     aggregate_raw_samples, build_geojson_from_rows, feature_to_ndjson_line, fetch_federation_feed,
     generate_api_key, normalize_carrier, normalize_carrier_filter, normalize_network_filter,
     normalize_radio, normalize_radio_filter, normalize_source_id, parse_bbox, sha256_hex,
-    timing_safe_equal_hex,
-    validate_cell_deltas, QueryFilters, SignalCellDeltaInput, SignalSampleInput,
-    DEFAULT_TRIM_RADIUS_M, OMS_GRID_DEGREES, OMS_LICENSE, OMS_SPEC_VERSION,
+    timing_safe_equal_hex, validate_cell_deltas, ContributorSummary, HubStats, QueryFilters,
+    SignalCellDeltaInput, SignalSampleInput, DEFAULT_TRIM_RADIUS_M, OMS_GRID_DEGREES, OMS_LICENSE,
+    OMS_SPEC_VERSION,
 };
 use crate::store::Store;
 use crate::tile_png::{encode_oms_png, tile_margin_degrees};
@@ -64,6 +67,16 @@ impl Default for AppConfig {
     }
 }
 
+const FAVICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="5" fill="#171717"/><path d="M3.5 17.5L9.5 6.5L13 13L15.5 9L20.5 17.5H3.5Z" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="miter"/></svg>"##;
+
+#[derive(Clone)]
+pub struct StatsSnapshot {
+    pub cache_version: u64,
+    pub fetched_at: Instant,
+    pub stats: HubStats,
+    pub contributors: Vec<ContributorSummary>,
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub store: Store,
@@ -73,6 +86,8 @@ pub struct AppState {
     pub spot_limiter: MemoryRateLimiter,
     pub apply_limiter: MemoryRateLimiter,
     pub omb_sandbox_limiter: MemoryRateLimiter,
+    pub stats_snapshot: Arc<RwLock<Option<StatsSnapshot>>>,
+    pub stats_refreshing: Arc<AtomicBool>,
     pub admin_token: Option<String>,
     pub public_base_url: Option<String>,
     pub github_repo_url: String,
@@ -100,6 +115,8 @@ impl AppState {
                 config.omb_sandbox_rate_limit_per_min,
                 Duration::from_secs(60),
             ),
+            stats_snapshot: Arc::new(RwLock::new(None)),
+            stats_refreshing: Arc::new(AtomicBool::new(false)),
             admin_token: config.admin_token.filter(|s| !s.trim().is_empty()),
             public_base_url: config
                 .public_base_url
@@ -108,11 +125,146 @@ impl AppState {
             github_repo_url: config.github_repo_url.trim().to_string(),
         }
     }
+
+    pub async fn get_stats_and_contributors(
+        &self,
+    ) -> Result<(HubStats, Vec<ContributorSummary>), crate::store::StoreError> {
+        let current_ver = self.cache.version();
+        {
+            let guard = self.stats_snapshot.read().await;
+            if let Some(snap) = guard.as_ref() {
+                let fresh = snap.cache_version == current_ver
+                    && snap.fetched_at.elapsed() < Duration::from_secs(60);
+                if fresh {
+                    return Ok((snap.stats.clone(), snap.contributors.clone()));
+                }
+                // On large production datasets (>= 10k cells), serve stale snapshot immediately
+                // and coalesce a single background refresh so visitors never wait on full scans.
+                if snap.stats.total_cells >= 10_000 {
+                    if self
+                        .stats_refreshing
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok()
+                    {
+                        let state = self.clone();
+                        tokio::spawn(async move {
+                            let ver = state.cache.version();
+                            if let Ok((stats, contributors)) = tokio::try_join!(
+                                state.store.get_hub_stats(),
+                                state.store.list_contributors()
+                            ) {
+                                let mut w = state.stats_snapshot.write().await;
+                                *w = Some(StatsSnapshot {
+                                    cache_version: ver,
+                                    fetched_at: Instant::now(),
+                                    stats,
+                                    contributors,
+                                });
+                            }
+                            state.stats_refreshing.store(false, Ordering::Release);
+                        });
+                    }
+                    return Ok((snap.stats.clone(), snap.contributors.clone()));
+                }
+            }
+        }
+
+        let (stats, contributors) = tokio::try_join!(
+            self.store.get_hub_stats(),
+            self.store.list_contributors()
+        )?;
+        let mut w = self.stats_snapshot.write().await;
+        *w = Some(StatsSnapshot {
+            cache_version: current_ver,
+            fetched_at: Instant::now(),
+            stats: stats.clone(),
+            contributors: contributors.clone(),
+        });
+        Ok((stats, contributors))
+    }
+
+    pub async fn warm_caches(&self) {
+        let base_url = self
+            .public_base_url
+            .as_deref()
+            .unwrap_or("https://openmountain.org");
+        if let Ok((stats, contributors)) = self.get_stats_and_contributors().await {
+            if let Ok(stats_json) = serde_json::to_string(&stats) {
+                self.cache
+                    .set("stats", stats_json, "application/json; charset=utf-8");
+            }
+            let contrib_json = json!({
+                "specVersion": OMS_SPEC_VERSION,
+                "license": OMS_LICENSE,
+                "contributors": &contributors,
+            })
+            .to_string();
+            self.cache
+                .set("contributors", contrib_json, "application/json; charset=utf-8");
+            for locale in [Locale::Ja, Locale::En] {
+                let lc = locale.code();
+                self.cache.set(
+                    &format!("html:home:{lc}"),
+                    render_home_page(locale, &self.github_repo_url, &stats),
+                    "text/html; charset=utf-8",
+                );
+                self.cache.set(
+                    &format!("html:signal:{lc}:{base_url}"),
+                    render_signal_hub_page(
+                        locale,
+                        base_url,
+                        &self.github_repo_url,
+                        &stats,
+                        &contributors,
+                    ),
+                    "text/html; charset=utf-8",
+                );
+            }
+        }
+        if let Ok((omb_stats, omb_issuers)) = tokio::try_join!(
+            self.store.get_omb_stats(),
+            self.store.list_public_omb_issuers()
+        ) {
+            for locale in [Locale::Ja, Locale::En] {
+                let lc = locale.code();
+                self.cache.set(
+                    &format!("html:beacon:{lc}"),
+                    render_beacon_page(locale, &self.github_repo_url, &omb_stats, &omb_issuers),
+                    "text/html; charset=utf-8",
+                );
+            }
+        }
+        for locale in [Locale::Ja, Locale::En] {
+            let lc = locale.code();
+            self.cache.set(
+                &format!("html:signal_spec:{lc}:{base_url}"),
+                render_signal_spec_page(locale, base_url, &self.github_repo_url),
+                "text/html; charset=utf-8",
+            );
+            self.cache.set(
+                &format!("html:beacon_spec:{lc}:{base_url}"),
+                render_beacon_spec_page(locale, base_url, &self.github_repo_url),
+                "text/html; charset=utf-8",
+            );
+            self.cache.set(
+                &format!("html:updates:{lc}"),
+                render_updates_page(locale, &self.github_repo_url),
+                "text/html; charset=utf-8",
+            );
+            self.cache.set(
+                &format!("html:developers:{lc}:{base_url}"),
+                render_developers_page(locale, base_url, &self.github_repo_url),
+                "text/html; charset=utf-8",
+            );
+        }
+        tracing::info!("Caches warmed for HTML pages, stats, and contributors");
+    }
 }
 
 pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/favicon.ico", get(favicon_svg))
         // HTML & RSS
         .route("/", get(page_home))
         .route("/signal", get(page_signal))
@@ -479,12 +631,54 @@ struct LangQuery {
     lang: Option<String>,
 }
 
-async fn page_home(State(state): State<AppState>, Query(q): Query<LangQuery>) -> Response {
+async fn favicon_svg() -> Response {
+    let mut res = Response::new(Body::from(FAVICON_SVG));
+    res.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("image/svg+xml; charset=utf-8"),
+    );
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=86400, s-maxage=604800"),
+    );
+    res
+}
+
+async fn page_home(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<LangQuery>,
+) -> Response {
     let locale = Locale::from_query(q.lang.as_deref());
-    match state.store.get_hub_stats().await {
-        Ok(stats) => Html(render_home_page(locale, &state.github_repo_url, &stats)).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    let cache_key = format!("html:home:{}", locale.code());
+    const CC: &str = "public, max-age=30, s-maxage=120, stale-while-revalidate=600";
+    if state.cache.get(&cache_key).is_none() {
+        let (stats, _) = match state.get_stats_and_contributors().await {
+            Ok(v) => v,
+            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        };
+        let html = render_home_page(locale, &state.github_repo_url, &stats);
+        return serve_cached(
+            &state,
+            &headers,
+            &cache_key,
+            "text/html; charset=utf-8",
+            CC,
+            None,
+            None,
+            || html,
+        );
     }
+    serve_cached(
+        &state,
+        &headers,
+        &cache_key,
+        "text/html; charset=utf-8",
+        CC,
+        None,
+        None,
+        String::new,
+    )
 }
 
 async fn page_signal(
@@ -494,17 +688,41 @@ async fn page_signal(
 ) -> Response {
     let locale = Locale::from_query(q.lang.as_deref());
     let base_url = resolve_base_url(&headers, &state);
-    match tokio::try_join!(state.store.get_hub_stats(), state.store.list_contributors()) {
-        Ok((stats, contributors)) => Html(render_signal_hub_page(
+    let cache_key = format!("html:signal:{}:{base_url}", locale.code());
+    const CC: &str = "public, max-age=30, s-maxage=120, stale-while-revalidate=600";
+    if state.cache.get(&cache_key).is_none() {
+        let (stats, contributors) = match state.get_stats_and_contributors().await {
+            Ok(v) => v,
+            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        };
+        let html = render_signal_hub_page(
             locale,
             &base_url,
             &state.github_repo_url,
             &stats,
             &contributors,
-        ))
-        .into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        );
+        return serve_cached(
+            &state,
+            &headers,
+            &cache_key,
+            "text/html; charset=utf-8",
+            CC,
+            None,
+            None,
+            || html,
+        );
     }
+    serve_cached(
+        &state,
+        &headers,
+        &cache_key,
+        "text/html; charset=utf-8",
+        CC,
+        None,
+        None,
+        String::new,
+    )
 }
 
 async fn page_signal_spec(
@@ -514,24 +732,58 @@ async fn page_signal_spec(
 ) -> Response {
     let locale = Locale::from_query(q.lang.as_deref());
     let base_url = resolve_base_url(&headers, &state);
-    Html(render_signal_spec_page(locale, &base_url, &state.github_repo_url)).into_response()
+    let cache_key = format!("html:signal_spec:{}:{base_url}", locale.code());
+    const CC: &str = "public, max-age=120, s-maxage=600, stale-while-revalidate=3600";
+    serve_cached(
+        &state,
+        &headers,
+        &cache_key,
+        "text/html; charset=utf-8",
+        CC,
+        None,
+        None,
+        || render_signal_spec_page(locale, &base_url, &state.github_repo_url),
+    )
 }
 
-async fn page_beacon(State(state): State<AppState>, Query(q): Query<LangQuery>) -> Response {
+async fn page_beacon(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<LangQuery>,
+) -> Response {
     let locale = Locale::from_query(q.lang.as_deref());
-    match tokio::try_join!(
-        state.store.get_omb_stats(),
-        state.store.list_public_omb_issuers()
-    ) {
-        Ok((omb_stats, omb_issuers)) => Html(render_beacon_page(
-            locale,
-            &state.github_repo_url,
-            &omb_stats,
-            &omb_issuers,
-        ))
-        .into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    let cache_key = format!("html:beacon:{}", locale.code());
+    const CC: &str = "public, max-age=30, s-maxage=120, stale-while-revalidate=600";
+    if state.cache.get(&cache_key).is_none() {
+        let (omb_stats, omb_issuers) = match tokio::try_join!(
+            state.store.get_omb_stats(),
+            state.store.list_public_omb_issuers()
+        ) {
+            Ok(v) => v,
+            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+        };
+        let html = render_beacon_page(locale, &state.github_repo_url, &omb_stats, &omb_issuers);
+        return serve_cached(
+            &state,
+            &headers,
+            &cache_key,
+            "text/html; charset=utf-8",
+            CC,
+            None,
+            None,
+            || html,
+        );
     }
+    serve_cached(
+        &state,
+        &headers,
+        &cache_key,
+        "text/html; charset=utf-8",
+        CC,
+        None,
+        None,
+        String::new,
+    )
 }
 
 async fn page_beacon_spec(
@@ -541,12 +793,38 @@ async fn page_beacon_spec(
 ) -> Response {
     let locale = Locale::from_query(q.lang.as_deref());
     let base_url = resolve_base_url(&headers, &state);
-    Html(render_beacon_spec_page(locale, &base_url, &state.github_repo_url)).into_response()
+    let cache_key = format!("html:beacon_spec:{}:{base_url}", locale.code());
+    const CC: &str = "public, max-age=120, s-maxage=600, stale-while-revalidate=3600";
+    serve_cached(
+        &state,
+        &headers,
+        &cache_key,
+        "text/html; charset=utf-8",
+        CC,
+        None,
+        None,
+        || render_beacon_spec_page(locale, &base_url, &state.github_repo_url),
+    )
 }
 
-async fn page_updates(State(state): State<AppState>, Query(q): Query<LangQuery>) -> Response {
+async fn page_updates(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<LangQuery>,
+) -> Response {
     let locale = Locale::from_query(q.lang.as_deref());
-    Html(render_updates_page(locale, &state.github_repo_url)).into_response()
+    let cache_key = format!("html:updates:{}", locale.code());
+    const CC: &str = "public, max-age=120, s-maxage=600, stale-while-revalidate=3600";
+    serve_cached(
+        &state,
+        &headers,
+        &cache_key,
+        "text/html; charset=utf-8",
+        CC,
+        None,
+        None,
+        || render_updates_page(locale, &state.github_repo_url),
+    )
 }
 
 async fn page_developers(
@@ -556,7 +834,18 @@ async fn page_developers(
 ) -> Response {
     let locale = Locale::from_query(q.lang.as_deref());
     let base_url = resolve_base_url(&headers, &state);
-    Html(render_developers_page(locale, &base_url, &state.github_repo_url)).into_response()
+    let cache_key = format!("html:developers:{}:{base_url}", locale.code());
+    const CC: &str = "public, max-age=120, s-maxage=600, stale-while-revalidate=3600";
+    serve_cached(
+        &state,
+        &headers,
+        &cache_key,
+        "text/html; charset=utf-8",
+        CC,
+        None,
+        None,
+        || render_developers_page(locale, &base_url, &state.github_repo_url),
+    )
 }
 
 async fn openapi_yaml() -> Response {
@@ -953,8 +1242,8 @@ async fn api_signal_tile(
 
 async fn api_stats(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if state.cache.get("stats").is_none() {
-        let stats = match state.store.get_hub_stats().await {
-            Ok(s) => s,
+        let (stats, _) = match state.get_stats_and_contributors().await {
+            Ok(v) => v,
             Err(e) => return json_with_oms(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() })),
         };
         let body = serde_json::to_string(&stats).unwrap_or_default();
@@ -983,8 +1272,8 @@ async fn api_stats(State(state): State<AppState>, headers: HeaderMap) -> Respons
 
 async fn api_contributors(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if state.cache.get("contributors").is_none() {
-        let contributors = match state.store.list_contributors().await {
-            Ok(c) => c,
+        let (_, contributors) = match state.get_stats_and_contributors().await {
+            Ok(v) => v,
             Err(e) => return json_with_oms(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() })),
         };
         let body = json!({

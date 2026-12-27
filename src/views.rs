@@ -115,6 +115,7 @@ fn layout_shell(
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{title}</title>
   <meta name="description" content="{desc}" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23171717'/%3E%3Cpath d='M3.5 17.5L9.5 6.5L13 13L15.5 9L20.5 17.5H3.5Z' fill='none' stroke='%23ffffff' stroke-width='1.8'/%3E%3C/svg%3E" />
   <link rel="alternate" type="application/rss+xml" title="Open Mountain Network Updates (English)" href="/feed.xml" />
   <link rel="alternate" type="application/rss+xml" title="Open Mountain Network Updates (日本語)" href="/feed.xml?lang=ja" />
   <script>{THEME_INIT_SCRIPT}</script>
@@ -781,16 +782,18 @@ curl "{ndjson_url}?bbox=7.5,45.9,8.1,46.2&amp;stream=1"</code></pre>
         disclaimer = esc(tx(locale, OMS_DISCLAIMER_JA, OMS_DISCLAIMER_EN)),
     );
 
-    let extra_head = r#"<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css" />
-    <script src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
-    <script src="https://unpkg.com/maplibre-contour@0.2.0/dist/index.min.js"></script>"#;
+    let extra_head = r#"<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+    <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.css" />"#;
     let cfg_json = serde_json::json!({
         "carrierLabels": carrier_labels,
         "initialCenter": initial_center,
         "fsOpenLabel": tx(locale, "全画面", "Fullscreen"),
         "fsCloseLabel": tx(locale, "閉じる", "Exit"),
     });
-    let extra_script = format!("window.__OMS_PAGE_CFG__={cfg_json};{SIGNAL_PAGE_JS}");
+    let extra_script = format!(
+        "</script><script src=\"https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js\"></script><script src=\"https://cdn.jsdelivr.net/npm/maplibre-contour@0.2.0/dist/index.min.js\"></script><script>window.__OMS_PAGE_CFG__={cfg_json};{SIGNAL_PAGE_JS}"
+    );
 
     layout_shell(
         locale,
