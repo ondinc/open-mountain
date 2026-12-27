@@ -95,7 +95,7 @@
   }
 
   function omsTileUrl() {
-    var qs = '?carrier=' + encodeURIComponent(currentCarrier)
+    var qs = '?s=2&carrier=' + encodeURIComponent(currentCarrier)
       + '&network=' + encodeURIComponent(currentNetwork)
       + '&radio=' + encodeURIComponent(currentRadio)
       + (tileRevision > 0 ? '&v=' + tileRevision : '');
@@ -387,7 +387,7 @@
       minzoom: 5,
       paint: {
         'fill-color': colorExpr,
-        'fill-opacity': dark ? 0.62 : 0.54,
+        'fill-opacity': dark ? 0.65 : 0.58,
         'fill-antialias': false
       }
     });
