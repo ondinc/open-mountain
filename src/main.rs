@@ -131,6 +131,9 @@ async fn main() {
             .ok()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "https://github.com/ondinc/open-mountain".to_string()),
+        umami_script_url: std::env::var("UMAMI_SCRIPT_URL").ok(),
+        umami_website_id: std::env::var("UMAMI_WEBSITE_ID").ok(),
+        umami_domains: std::env::var("UMAMI_DOMAINS").ok(),
         ..Default::default()
     };
 

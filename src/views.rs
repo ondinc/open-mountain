@@ -79,11 +79,53 @@ const THEME_TOGGLE_SCRIPT: &str = "document.getElementById('theme-toggle')?.addE
 
 const LOGO_SVG: &str = "<svg width=\"20\" height=\"16\" viewBox=\"0 0 24 18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linejoin=\"miter\" aria-hidden=\"true\"><path d=\"M1.5 16.5L9 3.5L13.5 11L16.5 6.5L22.5 16.5H1.5Z\"/></svg>";
 
+#[derive(Debug, Clone, Default)]
+pub struct AnalyticsSnippet {
+    pub script_url: Option<String>,
+    pub website_id: Option<String>,
+    pub domains: Option<String>,
+}
+
+impl AnalyticsSnippet {
+    pub fn render_tag(&self) -> String {
+        let (Some(src), Some(wid)) = (self.script_url.as_deref(), self.website_id.as_deref()) else {
+            return String::new();
+        };
+        let src = src.trim();
+        let wid = wid.trim();
+        if src.is_empty() || wid.is_empty() {
+            return String::new();
+        }
+        let domains_attr = self
+            .domains
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|d| format!(" data-domains=\"{}\"", esc(d)))
+            .unwrap_or_default();
+        format!(
+            "<script defer src=\"{}\" data-website-id=\"{}\"{domains_attr}></script>",
+            esc(src),
+            esc(wid)
+        )
+    }
+}
+
+pub struct PageMeta<'a> {
+    pub canonical_path: &'a str,
+    pub title: &'a str,
+    pub description: &'a str,
+    pub json_ld: Option<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn layout_shell(
     locale: Locale,
-    title: &str,
+    base_url: &str,
+    meta: PageMeta<'_>,
     active: &str,
     github_repo_url: &str,
+    analytics: &AnalyticsSnippet,
     extra_head: &str,
     extra_script: &str,
     body: &str,
@@ -93,18 +135,25 @@ fn layout_shell(
         Locale::En => ("ja", "JA"),
     };
     let q = locale.q();
-    let path = match active {
-        "home" => "/",
-        "signal" => "/signal",
-        "beacon" => "/beacon",
-        "developers" => "/developers",
-        _ => "/updates",
+    let base = base_url.trim_end_matches('/');
+    let canonical_url = format!("{base}{}{q}", meta.canonical_path);
+    let ja_url = format!("{base}{}", meta.canonical_path);
+    let en_url = format!("{base}{}?lang=en", meta.canonical_path);
+    let og_image = format!("{base}/og-image.png");
+    let og_locale = match locale {
+        Locale::Ja => "ja_JP",
+        Locale::En => "en_US",
     };
-    let desc = tx(
-        locale,
-        "Open Mountain Network — 携帯電波オープンデータ (OMS) と圏外安全ビーコン規格 (OMB) の中立ハブ。",
-        "Open Mountain Network — Neutral hub for Open Mountain Signal (OMS) cellular data and Open Mountain Beacon (OMB).",
-    );
+    let og_alt_locale = match locale {
+        Locale::Ja => "en_US",
+        Locale::En => "ja_JP",
+    };
+    let json_ld_tag = meta
+        .json_ld
+        .as_deref()
+        .map(|j| format!("\n  <script type=\"application/ld+json\">{j}</script>"))
+        .unwrap_or_default();
+    let analytics_tag = analytics.render_tag();
     let cls = |name: &str| if active == name { "active" } else { "" };
 
     format!(
@@ -112,12 +161,34 @@ fn layout_shell(
 <html lang="{lang}" data-theme="light">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>{title}</title>
   <meta name="description" content="{desc}" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+  <link rel="canonical" href="{canonical_url}" />
+  <link rel="alternate" hreflang="ja" href="{ja_url}" />
+  <link rel="alternate" hreflang="en" href="{en_url}" />
+  <link rel="alternate" hreflang="x-default" href="{en_url}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Open Mountain Network" />
+  <meta property="og:title" content="{title}" />
+  <meta property="og:description" content="{desc}" />
+  <meta property="og:url" content="{canonical_url}" />
+  <meta property="og:locale" content="{og_locale}" />
+  <meta property="og:locale:alternate" content="{og_alt_locale}" />
+  <meta property="og:image" content="{og_image}" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Open Mountain Network — Global Mountain Cellular &amp; Beacon Hub" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="{title}" />
+  <meta name="twitter:description" content="{desc}" />
+  <meta name="twitter:image" content="{og_image}" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23171717'/%3E%3Cpath d='M3.5 17.5L9.5 6.5L13 13L15.5 9L20.5 17.5H3.5Z' fill='none' stroke='%23ffffff' stroke-width='1.8'/%3E%3C/svg%3E" />
+  <link rel="alternate" type="text/markdown" title="LLMs.txt" href="/llms.txt" />
   <link rel="alternate" type="application/rss+xml" title="Open Mountain Network Updates (English)" href="/feed.xml" />
-  <link rel="alternate" type="application/rss+xml" title="Open Mountain Network Updates (日本語)" href="/feed.xml?lang=ja" />
+  <link rel="alternate" type="application/rss+xml" title="Open Mountain Network Updates (日本語)" href="/feed.xml?lang=ja" />{json_ld_tag}
+  {analytics_tag}
   <script>{THEME_INIT_SCRIPT}</script>
   {extra_head}
   <style>{SHARED_CSS}</style>
@@ -159,8 +230,17 @@ fn layout_shell(
 </body>
 </html>"#,
         lang = locale.code(),
-        title = esc(title),
-        desc = esc(desc),
+        title = esc(meta.title),
+        desc = esc(meta.description),
+        canonical_url = esc(&canonical_url),
+        ja_url = esc(&ja_url),
+        en_url = esc(&en_url),
+        og_image = esc(&og_image),
+        og_locale = og_locale,
+        og_alt_locale = og_alt_locale,
+        json_ld_tag = json_ld_tag,
+        analytics_tag = analytics_tag,
+        path = esc(meta.canonical_path),
         c_home = cls("home"),
         c_signal = cls("signal"),
         c_beacon = cls("beacon"),
@@ -210,7 +290,13 @@ fn render_update_rows(items: &[UpdateItem], locale: Locale) -> String {
     out
 }
 
-pub fn render_home_page(locale: Locale, github_repo_url: &str, stats: &HubStats) -> String {
+pub fn render_home_page(
+    locale: Locale,
+    base_url: &str,
+    github_repo_url: &str,
+    analytics: &AnalyticsSnippet,
+    stats: &HubStats,
+) -> String {
     let q = locale.q();
     let body = format!(
         r#"<section>
@@ -373,11 +459,46 @@ pub fn render_home_page(locale: Locale, github_repo_url: &str, stats: &HubStats)
         upd_rows = render_update_rows(&UPDATES[..UPDATES.len().min(4)], locale),
     );
 
+    let json_ld = serde_json::json!({
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "Organization",
+                "name": "Open Mountain Network",
+                "url": base_url.trim_end_matches('/'),
+                "logo": format!("{}/og-image.png", base_url.trim_end_matches('/')),
+                "sameAs": [github_repo_url],
+            },
+            {
+                "@type": "WebSite",
+                "name": "Open Mountain Network",
+                "url": base_url.trim_end_matches('/'),
+                "inLanguage": ["ja", "en"],
+            }
+        ]
+    })
+    .to_string();
+
     layout_shell(
         locale,
-        "Open Mountain Network — OMS & OMB Open Hub",
+        base_url,
+        PageMeta {
+            canonical_path: "/",
+            title: tx(
+                locale,
+                "Open Mountain Network — 山岳携帯電波マップ (OMS) と圏外安全ビーコン (OMB)",
+                "Open Mountain Network — Open Mountain Cellular Map (OMS) & Off-Grid Beacon (OMB)",
+            ),
+            description: tx(
+                locale,
+                "世界中の山域・トレイルの携帯電波実測マップ (OMS / CC BY 4.0) と、プライバシー保護型圏外すれ違いビーコン規格 (OMB) を公開・運用する中立オープンソースハブ。",
+                "Neutral open-source hub hosting Open Mountain Signal (OMS, CC BY 4.0 global mountain cellular reception data at ~11m grid) and Open Mountain Beacon (OMB, E2EE off-grid relay).",
+            ),
+            json_ld: Some(json_ld),
+        },
         "home",
         github_repo_url,
+        analytics,
         "",
         "",
         &body,
@@ -388,6 +509,7 @@ pub fn render_signal_hub_page(
     locale: Locale,
     base_url: &str,
     github_repo_url: &str,
+    analytics: &AnalyticsSnippet,
     stats: &HubStats,
     contributors: &[ContributorSummary],
 ) -> String {
@@ -536,64 +658,70 @@ pub fn render_signal_hub_page(
           <button type="button" id="map-fullscreen-btn" class="btn-map-fs" aria-pressed="false">{fs_open}</button>
         </div>
       </div>
-      <div class="map-toolbar">
-        <div class="chips" role="group" aria-label="Network type">
-          <button type="button" class="chip active" data-network="all">{net_all}</button>
-          <button type="button" class="chip" data-network="smartphone">{net_phone}</button>
-          <button type="button" class="chip" data-network="ltem">{net_ltem}</button>
-        </div>
-        <div class="chips" role="group" aria-label="Region quick jump">
-          <button type="button" class="chip active" data-region="global">{r_global}</button>
-          <button type="button" class="chip" data-region="japan">{r_japan}</button>
-          <button type="button" class="chip" data-region="alps">{r_alps}</button>
-          <button type="button" class="chip" data-region="north-america">{r_na}</button>
-          <button type="button" class="chip" data-region="himalaya">{r_him}</button>
-          <button type="button" class="chip" data-region="oceania">{r_oc}</button>
-        </div>
+      <div class="map-fs-overlay" aria-label="Fullscreen controls">
+        <button type="button" id="map-fs-close-btn" class="fs-pill fs-pill-primary">{fs_close}</button>
+        <button type="button" id="map-fs-filter-btn" class="fs-pill" aria-expanded="false" aria-controls="map-controls-panel">{fs_filter}</button>
+        <span class="fs-pill fs-pill-count"><strong id="map-fs-cell-count">{cells}</strong></span>
       </div>
-      <div class="map-toolbar">
-        <div class="chips" role="group" aria-label="Observation period">
-          <button type="button" class="chip active" data-period="3y">{p_3y}</button>
-          <button type="button" class="chip" data-period="1y">{p_1y}</button>
-          <button type="button" class="chip" data-period="2y">{p_2y}</button>
-          <button type="button" class="chip" data-period="5y">{p_5y}</button>
-          <button type="button" class="chip" data-period="all">{p_all}</button>
-          <button type="button" class="chip" data-period="custom">{p_custom}</button>
-        </div>
-        <div id="period-custom-wrap" class="period-custom-wrap" style="display:none;">
-          <input type="month" id="period-from" class="map-month" aria-label="{p_from_lbl}" />
-          <span class="muted">–</span>
-          <input type="month" id="period-to" class="map-month" aria-label="{p_to_lbl}" />
-        </div>
-      </div>
-      <div class="map-toolbar">
-        <div class="chips" role="group" aria-label="Base map">
-          <button type="button" class="chip active" data-basemap="topo">{bm_topo}</button>
-          <button type="button" class="chip" data-basemap="opentopomap">OpenTopoMap</button>
-          <button type="button" class="chip" data-basemap="standard">{bm_std}</button>
-        </div>
-        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;">
-          <div class="map-filter">
-            <label for="radio-filter" class="map-filter-label">Radio</label>
-            <select id="radio-filter" class="map-select" aria-label="Filter by radio generation">
-              <option value="all">{all_radios}</option>
-              <option value="5g">5G</option>
-              <option value="lte">4G (LTE)</option>
-              <option value="ltem">LTE-M (IoT)</option>
-              <option value="3g">3G</option>
-            </select>
+      <div id="map-controls-panel" class="map-controls-panel">
+        <div class="map-toolbar">
+          <div class="chips" role="group" aria-label="Network type">
+            <button type="button" class="chip active" data-network="all">{net_all}</button>
+            <button type="button" class="chip" data-network="smartphone">{net_phone}</button>
+            <button type="button" class="chip" data-network="ltem">{net_ltem}</button>
           </div>
-          <div class="map-filter">
-            <label for="carrier-filter" class="map-filter-label">Carrier</label>
-            <select id="carrier-filter" class="map-select" aria-label="Filter by carrier">
-              <option value="all">{all_carriers}</option>
-              {observed_filter_group}
-              {carrier_opts_filter}
-            </select>
+          <div class="chips" role="group" aria-label="Base map">
+            <button type="button" class="chip active" data-basemap="topo">{bm_topo}</button>
+            <button type="button" class="chip" data-basemap="opentopomap">OpenTopoMap</button>
+            <button type="button" class="chip" data-basemap="standard">{bm_std}</button>
+          </div>
+        </div>
+        <div class="map-toolbar">
+          <div class="chips" role="group" aria-label="Observation period">
+            <button type="button" class="chip active" data-period="3y">{p_3y}</button>
+            <button type="button" class="chip" data-period="1y">{p_1y}</button>
+            <button type="button" class="chip" data-period="2y">{p_2y}</button>
+            <button type="button" class="chip" data-period="5y">{p_5y}</button>
+            <button type="button" class="chip" data-period="all">{p_all}</button>
+            <button type="button" class="chip" data-period="custom">{p_custom}</button>
+          </div>
+          <div id="period-custom-wrap" class="period-custom-wrap" style="display:none;">
+            <input type="month" id="period-from" class="map-month" aria-label="{p_from_lbl}" />
+            <span class="muted">–</span>
+            <input type="month" id="period-to" class="map-month" aria-label="{p_to_lbl}" />
+          </div>
+        </div>
+        <div class="map-toolbar">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;">
+            <div class="map-filter">
+              <label for="radio-filter" class="map-filter-label">Radio</label>
+              <select id="radio-filter" class="map-select" aria-label="Filter by radio generation">
+                <option value="all">{all_radios}</option>
+                <option value="5g">5G</option>
+                <option value="lte">4G (LTE)</option>
+                <option value="ltem">LTE-M (IoT)</option>
+                <option value="3g">3G</option>
+              </select>
+            </div>
+            <div class="map-filter">
+              <label for="carrier-filter" class="map-filter-label">Carrier</label>
+              <select id="carrier-filter" class="map-select" aria-label="Filter by carrier">
+                <option value="all">{all_carriers}</option>
+                {observed_filter_group}
+                {carrier_opts_filter}
+              </select>
+            </div>
           </div>
         </div>
       </div>
       <div id="oms-map" aria-label="Open Mountain Signal Global 3D Globe Map"></div>
+      <div class="map-fs-legend" aria-hidden="true">
+        <span><span class="status-dot" style="background:#15803d;"></span>{fs_l_strong}</span>
+        <span><span class="status-dot live"></span>{fs_l_good}</span>
+        <span><span class="status-dot" style="background:#eab308;"></span>{fs_l_weak}</span>
+        <span><span class="status-dot" style="background:#ea580c;"></span>{fs_l_vweak}</span>
+        <span><span class="status-dot off"></span>{fs_l_off}</span>
+      </div>
       <div class="legend">
         <div class="legend-group">
           <span><span class="status-dot" style="background:#15803d;"></span>{l_strong}</span>
@@ -739,6 +867,13 @@ curl "{ndjson_url}?bbox=7.5,45.9,8.1,46.2&amp;stream=1"</code></pre>
         gh = esc(github_repo_url),
         map_h = tx(locale, "統合電波マップ（世界・3D地球儀）", "Combined Signal Map (Global 3D Globe)"),
         fs_open = tx(locale, "全画面", "Fullscreen"),
+        fs_close = tx(locale, "閉じる", "Exit"),
+        fs_filter = tx(locale, "フィルタ", "Filter"),
+        fs_l_strong = tx(locale, "強", "Strong"),
+        fs_l_good = tx(locale, "良", "Good"),
+        fs_l_weak = tx(locale, "弱", "Weak"),
+        fs_l_vweak = tx(locale, "極弱", "Poor"),
+        fs_l_off = tx(locale, "圏外", "Off"),
         cells = fmt_num(stats.total_cells),
         samples = fmt_num(stats.total_samples),
         net_all = tx(locale, "すべて", "All"),
@@ -760,12 +895,6 @@ curl "{ndjson_url}?bbox=7.5,45.9,8.1,46.2&amp;stream=1"</code></pre>
             "「すべて」と「IoT (LTE-M)」には低消費電力・狭帯域（LPWA）トラッカーの実測データが含まれます。一般のスマートフォンの音声通話・4G/5Gデータ通信より遠くまで届く傾向があるため、スマホ通信の可否確認時は「スマホ」表示や方式フィルタ（5G / 4G）と併せてご確認ください。",
             "\"All\" and \"IoT (LTE-M)\" include narrowband LPWA tracker measurements that often reach farther than smartphone voice or 4G/5G data. Switch to \"Smartphone\" or filter by 5G / 4G (LTE) when planning hiker phone coverage.",
         ),
-        r_global = tx(locale, "地球全体", "Global"),
-        r_japan = tx(locale, "日本", "Japan"),
-        r_alps = tx(locale, "アルプス", "Alps"),
-        r_na = tx(locale, "北米", "N. America"),
-        r_him = tx(locale, "ヒマラヤ", "Himalaya"),
-        r_oc = tx(locale, "オセアニア", "Oceania"),
         all_carriers = tx(locale, "すべてのキャリア", "All carriers"),
         carrier_opts_filter = render_carrier_opt_groups(true),
         carrier_opts_spot = render_carrier_opt_groups(false),
@@ -818,11 +947,88 @@ curl "{ndjson_url}?bbox=7.5,45.9,8.1,46.2&amp;stream=1"</code></pre>
         "</script><script src=\"https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js\"></script><script src=\"https://cdn.jsdelivr.net/npm/maplibre-contour@0.2.0/dist/index.min.js\"></script><script>window.__OMS_PAGE_CFG__={cfg_json};{SIGNAL_PAGE_JS}"
     );
 
+    let base = base_url.trim_end_matches('/');
+    let dataset_ld = serde_json::json!({
+        "@context": "https://schema.org",
+        "@type": "Dataset",
+        "name": tx(
+            locale,
+            "Open Mountain Signal (OMS) — 山岳・トレイル携帯電波実測データセット",
+            "Open Mountain Signal (OMS) — Global Mountain Cellular Coverage Dataset"
+        ),
+        "description": tx(
+            locale,
+            "登山者・ランナー・専用端末による実測値を 0.0001°（約11m × 9m）メッシュに匿名集約した携帯電波カバレッジオープンデータ。期間フィルタ・キャリア別・通信方式別（5G / 4G / LTE-M）対応。",
+            "Anonymized real-world mountain cellular reception measurements aggregated on a 0.0001° (~11m x 9m) grid worldwide, filterable by observation period, carrier, and radio generation (5G/4G/LTE-M)."
+        ),
+        "url": format!("{base}/signal"),
+        "license": "https://creativecommons.org/licenses/by/4.0/",
+        "isAccessibleForFree": true,
+        "creator": {
+            "@type": "Organization",
+            "name": "Open Mountain Network",
+            "url": base
+        },
+        "spatialCoverage": {
+            "@type": "Place",
+            "name": "Global mountain trails"
+        },
+        "temporalCoverage": "2018/..",
+        "keywords": [
+            "登山 電波", "携帯電波 マップ", "山 圏外 マップ", "トレイル 電波強度",
+            "mountain cellular coverage map", "hiking cell signal map",
+            "open data cellular reception", "trail LTE 5G coverage",
+            "Open Mountain Signal", "OMS", "CC BY 4.0", "GeoJSON", "MVT"
+        ],
+        "variableMeasured": [
+            format!("{} measured cells (last 3y default view)", stats.total_cells),
+            format!("{} aggregated samples (last 3y default view)", stats.total_samples)
+        ],
+        "distribution": [
+            {
+                "@type": "DataDownload",
+                "encodingFormat": "application/geo+json",
+                "contentUrl": format!("{base}/api/v1/signal.geojson?download=1")
+            },
+            {
+                "@type": "DataDownload",
+                "encodingFormat": "application/x-ndjson",
+                "contentUrl": format!("{base}/api/v1/signal.ndjson?download=1")
+            },
+            {
+                "@type": "DataDownload",
+                "encodingFormat": "image/png",
+                "contentUrl": format!("{base}/api/v1/oms/tiles/{{z}}/{{x}}/{{y}}.png")
+            },
+            {
+                "@type": "DataDownload",
+                "encodingFormat": "application/vnd.mapbox-vector-tile",
+                "contentUrl": format!("{base}/api/v1/oms/tiles/{{z}}/{{x}}/{{y}}.mvt")
+            }
+        ]
+    })
+    .to_string();
+
     layout_shell(
         locale,
-        "Open Mountain Signal (OMS) — Open Mountain Network",
+        base_url,
+        PageMeta {
+            canonical_path: "/signal",
+            title: tx(
+                locale,
+                "Open Mountain Signal (OMS) — 登山・山岳の携帯電波マップ（オープンデータ）",
+                "Open Mountain Signal (OMS) — Global Mountain Cell Signal Map & Open Data",
+            ),
+            description: tx(
+                locale,
+                "登山・トレイルの携帯電波強度と圏外エリアを約11mメッシュで可視化する世界対応オープンデータマップ（CC BY 4.0）。キャリア別・5G/4G/LTE-M・期間別に切替可能。GeoJSON / NDJSON / PNG・MVT タイル API 公開。",
+                "Global mountain and trail cellular signal coverage map aggregated at ~11m (0.0001°) resolution under CC BY 4.0. Filter by period, carrier, and 5G/4G/LTE-M. Free PNG, MVT, GeoJSON, and NDJSON APIs.",
+            ),
+            json_ld: Some(dataset_ld),
+        },
         "signal",
         github_repo_url,
+        analytics,
         extra_head,
         &extra_script,
         &body,
@@ -831,7 +1037,9 @@ curl "{ndjson_url}?bbox=7.5,45.9,8.1,46.2&amp;stream=1"</code></pre>
 
 pub fn render_beacon_page(
     locale: Locale,
+    base_url: &str,
     github_repo_url: &str,
+    analytics: &AnalyticsSnippet,
     omb_stats: &OmbStats,
     omb_issuers: &[PublicOmbIssuer],
 ) -> String {
@@ -991,16 +1199,36 @@ pub fn render_beacon_page(
 
     layout_shell(
         locale,
-        "Open Mountain Beacon (OMB) — Open Mountain Network",
+        base_url,
+        PageMeta {
+            canonical_path: "/beacon",
+            title: tx(
+                locale,
+                "Open Mountain Beacon (OMB) — 圏外すれ違い E2EE リレーハブ",
+                "Open Mountain Beacon (OMB) — Off-Grid E2EE Encounter Relay Hub",
+            ),
+            description: tx(
+                locale,
+                "15分回転一時IDと X25519 / AES-256-GCM でプライバシーを守りつつ、アプリ・端末を越えて圏外のすれ違い記録を届け合う盲目郵便局ハブ。",
+                "Open blind post office relay using 15-minute rotating ephemeral IDs and X25519/AES-256-GCM E2EE so apps and devices can share off-grid proximity sightings safely.",
+            ),
+            json_ld: None,
+        },
         "beacon",
         github_repo_url,
+        analytics,
         "",
         "",
         &body,
     )
 }
 
-pub fn render_beacon_spec_page(locale: Locale, base_url: &str, github_repo_url: &str) -> String {
+pub fn render_beacon_spec_page(
+    locale: Locale,
+    base_url: &str,
+    github_repo_url: &str,
+    analytics: &AnalyticsSnippet,
+) -> String {
     let q = locale.q();
     let node_example = format!(
         r#"import crypto from 'node:crypto';
@@ -1141,16 +1369,36 @@ minor = (b2 &lt;&lt; 8) | b3</code></pre>
 
     layout_shell(
         locale,
-        "OMB v0.1 Technical Specification — Open Mountain Network",
+        base_url,
+        PageMeta {
+            canonical_path: "/beacon/spec",
+            title: tx(
+                locale,
+                "OMB v0.1 技術仕様 — Open Mountain Network",
+                "OMB v0.1 Technical Specification — Open Mountain Network",
+            ),
+            description: tx(
+                locale,
+                "Open Mountain Beacon v0.1 の BLE パケット形式、issuer_id 割当、E2EE 暗号仕様、公開サンドボックス (0x0001) クイックスタート。",
+                "Wire format, issuer_id prefix allocation, X25519/AES-256-GCM E2EE spec, and public sandbox (0x0001) quickstart for OMB v0.1.",
+            ),
+            json_ld: None,
+        },
         "beacon",
         github_repo_url,
+        analytics,
         "",
         "",
         &body,
     )
 }
 
-pub fn render_developers_page(locale: Locale, base_url: &str, github_repo_url: &str) -> String {
+pub fn render_developers_page(
+    locale: Locale,
+    base_url: &str,
+    github_repo_url: &str,
+    analytics: &AnalyticsSnippet,
+) -> String {
     let q = locale.q();
     let tile_snippet = format!(
         r#"// Level 1: 5-minute read-only overlay (no auth, CC BY 4.0, CORS *)
@@ -1282,16 +1530,36 @@ let sealed = try OmbCrypto.encryptSighting(
 
     layout_shell(
         locale,
-        "Developers — Open Mountain Network",
+        base_url,
+        PageMeta {
+            canonical_path: "/developers",
+            title: tx(
+                locale,
+                "開発者向けガイド・SDK・OpenAPI — Open Mountain Network",
+                "Developers, SDKs & OpenAPI — Open Mountain Network",
+            ),
+            description: tx(
+                locale,
+                "Swift Package (OpenMountainKit)、Kotlin / TypeScript SDK、Expo モジュール、OpenAPI 3.1、テストベクタを使った 5 分導入ガイド。",
+                "Drop-in developer kit: OpenMountainKit (SwiftPM), Kotlin/TypeScript modules, Expo signal capture, OpenAPI 3.1, and cross-language test vectors.",
+            ),
+            json_ld: None,
+        },
         "developers",
         github_repo_url,
+        analytics,
         "",
         "",
         &body,
     )
 }
 
-pub fn render_updates_page(locale: Locale, github_repo_url: &str) -> String {
+pub fn render_updates_page(
+    locale: Locale,
+    base_url: &str,
+    github_repo_url: &str,
+    analytics: &AnalyticsSnippet,
+) -> String {
     let body = format!(
         r#"<section>
       <div class="meta-line">
@@ -1321,16 +1589,36 @@ pub fn render_updates_page(locale: Locale, github_repo_url: &str) -> String {
 
     layout_shell(
         locale,
-        "Updates — Open Mountain Network",
+        base_url,
+        PageMeta {
+            canonical_path: "/updates",
+            title: tx(
+                locale,
+                "更新情報 — Open Mountain Network",
+                "Updates & Changelog — Open Mountain Network",
+            ),
+            description: tx(
+                locale,
+                "Open Mountain Network ハブ、OMS 仕様・API、SDK、OMB 規格の最新更新情報。",
+                "Release notes and changelog for Open Mountain Network, OMS APIs, SDKs, and OMB.",
+            ),
+            json_ld: None,
+        },
         "updates",
         github_repo_url,
+        analytics,
         "",
         "",
         &body,
     )
 }
 
-pub fn render_signal_spec_page(locale: Locale, base_url: &str, github_repo_url: &str) -> String {
+pub fn render_signal_spec_page(
+    locale: Locale,
+    base_url: &str,
+    github_repo_url: &str,
+    analytics: &AnalyticsSnippet,
+) -> String {
     let q = locale.q();
     let sample_json = format!(
         r#"{{
@@ -1502,9 +1790,24 @@ id     = "oms:" + latIdx + ":" + lonIdx
 
     layout_shell(
         locale,
-        "OMS v0.1 Technical Specification — Open Mountain Network",
+        base_url,
+        PageMeta {
+            canonical_path: "/signal/spec",
+            title: tx(
+                locale,
+                "OMS v0.1 技術仕様 — Open Mountain Network",
+                "OMS v0.1 Technical Specification — Open Mountain Network",
+            ),
+            description: tx(
+                locale,
+                "Open Mountain Signal v0.1 のプライバシー 4 重ガード、キャリア正規化、ZXY タイル API（.png/.mvt/.geojson）、期間フィルタ仕様。",
+                "Technical specification for Open Mountain Signal v0.1: 4-layer privacy safeguards, global carrier codes, ZXY tiles (.png/.mvt/.geojson), and period filtering.",
+            ),
+            json_ld: None,
+        },
         "signal",
         github_repo_url,
+        analytics,
         "",
         "",
         &body,

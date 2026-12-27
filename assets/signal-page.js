@@ -18,14 +18,7 @@
 
   var LIGHT_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
   var DARK_STYLE = 'https://tiles.openfreemap.org/styles/dark';
-  var REGIONS = {
-    global: { center: initialCenter, zoom: 1.65 },
-    japan: { center: [137.8, 36.2], zoom: 5.1 },
-    alps: { center: [8.4, 46.5], zoom: 6.2 },
-    'north-america': { center: [-110.5, 43.2], zoom: 4.1 },
-    himalaya: { center: [84.5, 28.2], zoom: 5.7 },
-    oceania: { center: [152.0, -33.0], zoom: 3.4 }
-  };
+  var INITIAL_ZOOM = 1.65;
 
   var currentCarrier = 'all';
   var currentNetwork = 'all';
@@ -120,8 +113,8 @@
   var map = new maplibregl.Map({
     container: 'oms-map',
     style: styleForBasemap(currentBasemap, isDark()),
-    center: REGIONS.global.center,
-    zoom: REGIONS.global.zoom,
+    center: initialCenter,
+    zoom: INITIAL_ZOOM,
     maxPitch: 75,
     attributionControl: false
   });
@@ -439,6 +432,7 @@
 
   async function refreshStats() {
     var cc = document.getElementById('map-cell-count');
+    var fcc = document.getElementById('map-fs-cell-count');
     var sc = document.getElementById('map-sample-count');
     var pq = periodQueryParams();
     if (currentRadio !== 'all' && currentRadio !== 'ltem') {
@@ -453,7 +447,9 @@
         var data = await r.json();
         var sum = data && data.summary;
         if (sum) {
-          if (cc) cc.textContent = Number(sum.totalCells || 0).toLocaleString();
+          var formatted = Number(sum.totalCells || 0).toLocaleString();
+          if (cc) cc.textContent = formatted;
+          if (fcc) fcc.textContent = formatted;
           if (sc) sc.textContent = Number(sum.totalSamples || 0).toLocaleString();
         }
       } catch (e) {}
@@ -474,7 +470,9 @@
         cells = s.smartphoneCells;
         samples = s.smartphoneSamples || 0;
       }
-      if (cc) cc.textContent = Number(cells).toLocaleString();
+      var formattedCells = Number(cells).toLocaleString();
+      if (cc) cc.textContent = formattedCells;
+      if (fcc) fcc.textContent = formattedCells;
       if (sc) sc.textContent = Number(samples).toLocaleString();
     } catch (e) {}
   }
@@ -498,16 +496,25 @@
     refreshStats();
   });
 
-  // Fullscreen map mode (desktop & iOS Safari compatible)
+  // Fullscreen map mode (true 100% map on mobile & desktop, collapsible filter drawer)
   var mapShell = document.getElementById('oms-map-shell');
   var fsBtn = document.getElementById('map-fullscreen-btn');
+  var fsCloseBtn = document.getElementById('map-fs-close-btn');
+  var fsFilterBtn = document.getElementById('map-fs-filter-btn');
   var fsOpenLabel = cfg.fsOpenLabel || 'Fullscreen';
   var fsCloseLabel = cfg.fsCloseLabel || 'Exit';
+
+  function setFiltersDrawerOpen(open) {
+    if (!mapShell) return;
+    mapShell.classList.toggle('filters-open', open);
+    if (fsFilterBtn) fsFilterBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
 
   function setMapFullscreen(enabled) {
     if (!mapShell) return;
     mapShell.classList.toggle('is-fullscreen', enabled);
     document.body.classList.toggle('oms-map-fullscreen', enabled);
+    if (!enabled) setFiltersDrawerOpen(false);
     if (fsBtn) {
       fsBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
       fsBtn.textContent = enabled ? fsCloseLabel : fsOpenLabel;
@@ -515,6 +522,7 @@
     try { map.resize(); } catch (e) {}
     requestAnimationFrame(function () {
       try { map.resize(); } catch (e) {}
+      setTimeout(function () { try { map.resize(); } catch (e) {} }, 120);
     });
   }
 
@@ -523,9 +531,22 @@
     setMapFullscreen(!active);
   });
 
+  fsCloseBtn?.addEventListener('click', function () {
+    setMapFullscreen(false);
+  });
+
+  fsFilterBtn?.addEventListener('click', function () {
+    var open = !!(mapShell && mapShell.classList.contains('filters-open'));
+    setFiltersDrawerOpen(!open);
+  });
+
   window.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape' && mapShell && mapShell.classList.contains('is-fullscreen')) {
-      setMapFullscreen(false);
+      if (mapShell.classList.contains('filters-open')) {
+        setFiltersDrawerOpen(false);
+      } else {
+        setMapFullscreen(false);
+      }
     }
   });
 
@@ -666,16 +687,6 @@
         if (proj && proj.type) activeProjection = proj.type;
       } catch (e) {}
       map.setStyle(styleForBasemap(currentBasemap, isDark()));
-    });
-  });
-
-  document.querySelectorAll('.chip[data-region]').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      document.querySelectorAll('.chip[data-region]').forEach(function (b) { b.classList.remove('active'); });
-      btn.classList.add('active');
-      var key = btn.getAttribute('data-region') || 'global';
-      var r = REGIONS[key] || REGIONS.global;
-      map.flyTo({ center: r.center, zoom: r.zoom, essential: true });
     });
   });
 

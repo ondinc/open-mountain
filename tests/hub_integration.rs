@@ -1887,3 +1887,88 @@ async fn test_period_filter_monthly_buckets_and_admin_clear() {
     assert_eq!(stats_after["totalCells"].as_i64(), Some(1));
     assert_eq!(stats_after["totalSamples"].as_i64(), Some(4));
 }
+
+#[tokio::test]
+async fn test_seo_ai_discovery_fullscreen_ui_and_umami_embed() {
+    let store = Store::connect_sqlite(":memory:").await.unwrap();
+    store.init(&empty_seeds()).await.unwrap();
+    let app = build_router(AppState::new(
+        store,
+        AppConfig {
+            public_base_url: Some("https://openmountain.org".to_string()),
+            umami_script_url: Some("https://analytics.example/script.js".to_string()),
+            umami_website_id: Some("11111111-2222-3333-4444-555555555555".to_string()),
+            umami_domains: Some("openmountain.org".to_string()),
+            ..Default::default()
+        },
+    ));
+
+    let r_robots = app
+        .clone()
+        .oneshot(Request::builder().uri("/robots.txt").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(r_robots.status(), StatusCode::OK);
+    let robots = String::from_utf8(body_bytes(r_robots).await.to_vec()).unwrap();
+    assert!(robots.contains("Sitemap: https://openmountain.org/sitemap.xml"));
+    assert!(robots.contains("OAI-SearchBot"));
+
+    let r_sitemap = app
+        .clone()
+        .oneshot(Request::builder().uri("/sitemap.xml").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(r_sitemap.status(), StatusCode::OK);
+    assert_eq!(
+        r_sitemap.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/xml; charset=utf-8"
+    );
+    let sitemap = String::from_utf8(body_bytes(r_sitemap).await.to_vec()).unwrap();
+    assert!(sitemap.contains("https://openmountain.org/signal"));
+    assert!(sitemap.contains("hreflang=\"en\""));
+
+    let r_llms = app
+        .clone()
+        .oneshot(Request::builder().uri("/llms.txt").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(r_llms.status(), StatusCode::OK);
+    let llms = String::from_utf8(body_bytes(r_llms).await.to_vec()).unwrap();
+    assert!(llms.contains("Open Mountain Signal"));
+    assert!(llms.contains("CC BY 4.0"));
+    assert!(llms.contains("/api/v1/oms/tiles/"));
+
+    let r_llms_full = app
+        .clone()
+        .oneshot(Request::builder().uri("/llms-full.txt").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(r_llms_full.status(), StatusCode::OK);
+    let llms_full = String::from_utf8(body_bytes(r_llms_full).await.to_vec()).unwrap();
+    assert!(llms_full.contains("period_month"));
+
+    let r_og = app
+        .clone()
+        .oneshot(Request::builder().uri("/og-image.png").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(r_og.status(), StatusCode::OK);
+    let og_bytes = body_bytes(r_og).await;
+    assert_eq!(&og_bytes[..8], b"\x89PNG\r\n\x1a\n");
+
+    let r_sig = app
+        .oneshot(Request::builder().uri("/signal").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(r_sig.status(), StatusCode::OK);
+    let html = String::from_utf8(body_bytes(r_sig).await.to_vec()).unwrap();
+    assert!(html.contains("application/ld+json"));
+    assert!(html.contains("\"@type\":\"Dataset\""));
+    assert!(html.contains("rel=\"canonical\" href=\"https://openmountain.org/signal\""));
+    assert!(html.contains("hreflang=\"en\""));
+    assert!(html.contains("https://openmountain.org/og-image.png"));
+    assert!(html.contains("data-website-id=\"11111111-2222-3333-4444-555555555555\""));
+    assert!(html.contains("map-fs-filter-btn"));
+    assert!(html.contains("map-fs-close-btn"));
+    assert!(!html.contains("data-region=\"alps\""));
+}
