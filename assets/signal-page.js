@@ -28,6 +28,7 @@
   };
 
   var currentCarrier = 'all';
+  var currentNetwork = 'smartphone';
   var activeProjection = 'globe';
   var lastGeoJson = { type: 'FeatureCollection', features: [] };
 
@@ -121,8 +122,17 @@
       var s = await res.json();
       var cc = document.getElementById('map-cell-count');
       var sc = document.getElementById('map-sample-count');
-      if (cc) cc.textContent = Number(s.totalCells || 0).toLocaleString();
-      if (sc) sc.textContent = Number(s.totalSamples || 0).toLocaleString();
+      var cells = s.totalCells || 0;
+      var samples = s.totalSamples || 0;
+      if (currentNetwork === 'smartphone' && typeof s.smartphoneCells === 'number') {
+        cells = s.smartphoneCells;
+        samples = s.smartphoneSamples || 0;
+      } else if (currentNetwork === 'ltem' && typeof s.ltemCells === 'number') {
+        cells = s.ltemCells;
+        samples = s.ltemSamples || 0;
+      }
+      if (cc) cc.textContent = Number(cells).toLocaleString();
+      if (sc) sc.textContent = Number(samples).toLocaleString();
     } catch (e) {}
   }
 
@@ -154,11 +164,11 @@
       if ((xMax - xMin + 1) * (yMax - yMin + 1) <= 16 && tileZoom >= 5) {
         for (var tx = xMin; tx <= xMax; tx++) {
           for (var ty = yMin; ty <= yMax; ty++) {
-            tiles.push('/api/v1/oms/tiles/' + tileZoom + '/' + tx + '/' + ty + '.geojson?carrier=' + encodeURIComponent(currentCarrier));
+            tiles.push('/api/v1/oms/tiles/' + tileZoom + '/' + tx + '/' + ty + '.geojson?carrier=' + encodeURIComponent(currentCarrier) + '&network=' + encodeURIComponent(currentNetwork));
           }
         }
       } else {
-        tiles.push('/api/v1/signal.geojson?carrier=' + encodeURIComponent(currentCarrier));
+        tiles.push('/api/v1/signal.geojson?carrier=' + encodeURIComponent(currentCarrier) + '&network=' + encodeURIComponent(currentNetwork));
       }
 
       var responses = await Promise.all(tiles.map(function (u) {
@@ -211,8 +221,15 @@
     var carrierLines = breakdown.slice(0, 3).map(function (b) {
       return escapeHtml(carrierLabel(b.carrier)) + ': ' + Math.round(Number(b.reachableRate || 0) * 100) + '% (' + Number(b.sampleCount || 0) + ')';
     }).join('<br/>');
+    var radioLine = '';
+    if (p.dominantRadio === 'lte-m') {
+      radioLine = 'Radio: <b>LTE-M (IoT)</b><br/>';
+    } else if (p.dominantRadio && p.dominantRadio !== 'unknown' && p.dominantRadio !== 'none') {
+      radioLine = 'Radio: ' + escapeHtml(String(p.dominantRadio).toUpperCase()) + '<br/>';
+    }
     var html = '<strong>' + escapeHtml(p.id || '') + '</strong><br/>'
       + 'Status: <b>' + escapeHtml(p.status || '') + '</b> (' + rate + '%)<br/>'
+      + radioLine
       + 'Samples: ' + Number(p.sampleCount || 0) + ' (' + escapeHtml(p.confidence || 'low') + ')<br/>'
       + (p.avgDbm != null ? 'Avg dBm: ' + escapeHtml(p.avgDbm) + '<br/>' : '')
       + (carrierLines ? carrierLines + '<br/>' : '')
@@ -238,6 +255,19 @@
     } catch (e) {}
     var nextDark = ev && ev.detail ? ev.detail.theme === 'dark' : isDark();
     map.setStyle(nextDark ? DARK_STYLE : LIGHT_STYLE);
+  });
+
+  document.querySelectorAll('.chip[data-network]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      document.querySelectorAll('.chip[data-network]').forEach(function (b) { b.classList.remove('active'); });
+      btn.classList.add('active');
+      currentNetwork = btn.getAttribute('data-network') || 'smartphone';
+      var noteEl = document.getElementById('network-note');
+      if (noteEl) {
+        noteEl.style.display = (currentNetwork === 'ltem' || currentNetwork === 'all') ? 'block' : 'none';
+      }
+      loadViewportTiles();
+    });
   });
 
   document.querySelectorAll('.chip[data-region]').forEach(function (btn) {

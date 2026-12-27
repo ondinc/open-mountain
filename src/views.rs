@@ -532,6 +532,11 @@ pub fn render_signal_hub_page(
         <span class="map-meta">CELLS <strong id="map-cell-count" style="color:var(--text);">{cells}</strong> &nbsp;/&nbsp; SAMPLES <strong id="map-sample-count" style="color:var(--text);">{samples}</strong></span>
       </div>
       <div class="map-toolbar">
+        <div class="chips" role="group" aria-label="Network type">
+          <button type="button" class="chip active" data-network="smartphone">{net_phone}</button>
+          <button type="button" class="chip" data-network="ltem">{net_ltem}</button>
+          <button type="button" class="chip" data-network="all">{net_all}</button>
+        </div>
         <div class="chips" role="group" aria-label="Region quick jump">
           <button type="button" class="chip active" data-region="global">{r_global}</button>
           <button type="button" class="chip" data-region="japan">{r_japan}</button>
@@ -558,6 +563,7 @@ pub fn render_signal_hub_page(
         </div>
         <span>{legend_tip}</span>
       </div>
+      <div id="network-note" class="note-line warn" style="display:none;margin-top:10px;">{net_note}</div>
     </section>
 
     <section class="band">
@@ -690,8 +696,16 @@ curl "{ndjson_url}?bbox=7.5,45.9,8.1,46.2&amp;stream=1"</code></pre>
         sdk_link = tx(locale, "計測 SDK (Expo)", "Expo SDK"),
         gh = esc(github_repo_url),
         map_h = tx(locale, "統合電波マップ（世界・3D地球儀）", "Combined Signal Map (Global 3D Globe)"),
-        cells = fmt_num(stats.total_cells),
-        samples = fmt_num(stats.total_samples),
+        cells = fmt_num(stats.smartphone_cells),
+        samples = fmt_num(stats.smartphone_samples),
+        net_phone = tx(locale, "スマホ (4G/5G)", "Smartphone (4G/5G)"),
+        net_ltem = tx(locale, "IBUKI端末 (LTE-M)", "IoT / LTE-M"),
+        net_all = tx(locale, "すべて", "All"),
+        net_note = tx(
+            locale,
+            "LTE-M（IoT端末実測）は低消費電力・狭帯域通信のエリアです。一般のスマートフォンの音声通話・4G/5Gデータ通信の可否とは異なるため、登山時は必ず「スマホ (4G/5G)」表示と併せて確認してください。",
+            "LTE-M (IoT tracker measurements) reflects narrowband low-power coverage and differs from smartphone voice/4G/5G reception. Switch back to Smartphone (4G/5G) for hiker phone planning.",
+        ),
         r_global = tx(locale, "地球全体", "Global"),
         r_japan = tx(locale, "日本", "Japan"),
         r_alps = tx(locale, "アルプス", "Alps"),

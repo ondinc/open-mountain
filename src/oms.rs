@@ -80,6 +80,8 @@ pub struct SignalCellDeltaInput {
     pub radio_5g_count: Option<f64>,
     #[serde(rename = "radioLteCount")]
     pub radio_lte_count: Option<f64>,
+    #[serde(rename = "radioLtemCount")]
+    pub radio_ltem_count: Option<f64>,
     #[serde(rename = "radio3gCount")]
     pub radio_3g_count: Option<f64>,
     #[serde(rename = "lastObservedDate")]
@@ -104,6 +106,7 @@ pub struct SignalCellDelta {
     pub rtt_count: i64,
     pub radio_5g_count: i64,
     pub radio_lte_count: i64,
+    pub radio_ltem_count: i64,
     pub radio_3g_count: i64,
     pub last_observed_date: String,
 }
@@ -121,6 +124,7 @@ impl SignalCellDelta {
         self.rtt_count += other.rtt_count;
         self.radio_5g_count += other.radio_5g_count;
         self.radio_lte_count += other.radio_lte_count;
+        self.radio_ltem_count += other.radio_ltem_count;
         self.radio_3g_count += other.radio_3g_count;
         if other.last_observed_date > self.last_observed_date {
             self.last_observed_date = other.last_observed_date.clone();
@@ -145,6 +149,7 @@ pub struct RawCellRow {
     pub rtt_count: i64,
     pub radio_5g_count: i64,
     pub radio_lte_count: i64,
+    pub radio_ltem_count: i64,
     pub radio_3g_count: i64,
     pub last_observed_date: String,
 }
@@ -270,6 +275,14 @@ pub struct HubStats {
     pub total_cells: i64,
     #[serde(rename = "totalSamples")]
     pub total_samples: i64,
+    #[serde(rename = "smartphoneCells")]
+    pub smartphone_cells: i64,
+    #[serde(rename = "smartphoneSamples")]
+    pub smartphone_samples: i64,
+    #[serde(rename = "ltemCells")]
+    pub ltem_cells: i64,
+    #[serde(rename = "ltemSamples")]
+    pub ltem_samples: i64,
     #[serde(rename = "byCarrier")]
     pub by_carrier: serde_json::Map<String, serde_json::Value>,
     #[serde(rename = "activeSources")]
@@ -283,6 +296,7 @@ pub struct HubStats {
 #[derive(Debug, Clone)]
 pub struct QueryFilters {
     pub carrier: String,
+    pub network: String,
     pub bbox: Option<(f64, f64, f64, f64)>,
     pub min_samples: i64,
     pub source: Option<String>,
@@ -330,12 +344,24 @@ pub fn normalize_carrier_filter(raw: Option<&str>) -> String {
     normalize_carrier(Some(&trimmed))
 }
 
+pub fn normalize_network_filter(raw: Option<&str>) -> String {
+    let Some(s) = raw else {
+        return "all".to_string();
+    };
+    match s.trim().to_lowercase().as_str() {
+        "smartphone" | "phone" | "mobile" => "smartphone".to_string(),
+        "ltem" | "lte-m" | "iot" | "device" | "cat-m1" | "catm1" => "ltem".to_string(),
+        _ => "all".to_string(),
+    }
+}
+
 pub fn normalize_radio(raw: Option<&str>) -> &'static str {
     let Some(s) = raw else {
         return "unknown";
     };
     match s.trim().to_lowercase().as_str() {
         "5g" | "nr" => "5g",
+        "lte-m" | "ltem" | "cat-m1" | "catm1" | "cat-m" | "nb-iot" | "nbiot" => "lte-m",
         "lte" | "4g" => "lte",
         "3g" | "wcdma" | "umts" | "hspa" => "3g",
         "none" | "offline" => "none",
@@ -486,14 +512,26 @@ pub fn classify_confidence(sample_count: i64) -> &'static str {
     }
 }
 
-fn pick_dominant_radio(r5g: i64, rlte: i64, r3g: i64, offline: i64, total: i64) -> &'static str {
+fn pick_dominant_radio(
+    r5g: i64,
+    rlte: i64,
+    rltem: i64,
+    r3g: i64,
+    offline: i64,
+    total: i64,
+) -> &'static str {
+    if rltem > 0 && rltem * 2 >= total {
+        return "lte-m";
+    }
     if total > 0 && (offline as f64) / (total as f64) > 0.65 {
         return "none";
     }
-    if r5g == 0 && rlte == 0 && r3g == 0 {
+    if r5g == 0 && rlte == 0 && rltem == 0 && r3g == 0 {
         return "unknown";
     }
-    if r5g >= rlte && r5g >= r3g {
+    if rltem > 0 && rltem >= r5g && rltem >= rlte && rltem >= r3g {
+        "lte-m"
+    } else if r5g >= rlte && r5g >= r3g {
         "5g"
     } else if rlte >= r3g {
         "lte"
@@ -587,6 +625,7 @@ pub fn aggregate_raw_samples(
             rtt_count: 0,
             radio_5g_count: 0,
             radio_lte_count: 0,
+            radio_ltem_count: 0,
             radio_3g_count: 0,
             last_observed_date: date_str.clone(),
         });
@@ -611,6 +650,7 @@ pub fn aggregate_raw_samples(
         }
         match normalize_radio(s.radio.as_deref()) {
             "5g" => delta.radio_5g_count += 1,
+            "lte-m" => delta.radio_ltem_count += 1,
             "lte" => delta.radio_lte_count += 1,
             "3g" => delta.radio_3g_count += 1,
             _ => {}
@@ -684,6 +724,7 @@ pub fn validate_cell_deltas(raw_cells: &[SignalCellDeltaInput]) -> Vec<SignalCel
             rtt_count,
             radio_5g_count: to_safe_i64(c.radio_5g_count, 0, sample_count).unwrap_or(0),
             radio_lte_count: to_safe_i64(c.radio_lte_count, 0, sample_count).unwrap_or(0),
+            radio_ltem_count: to_safe_i64(c.radio_ltem_count, 0, sample_count).unwrap_or(0),
             radio_3g_count: to_safe_i64(c.radio_3g_count, 0, sample_count).unwrap_or(0),
             last_observed_date: coerce_utc_date(
                 c.last_observed_date
@@ -709,6 +750,7 @@ struct AccBucket {
     rtt_count: i64,
     r5g: i64,
     rlte: i64,
+    rltem: i64,
     r3g: i64,
     last_observed_date: String,
     sources: HashSet<String>,
@@ -727,6 +769,7 @@ impl AccBucket {
         self.rtt_count += r.rtt_count;
         self.r5g += r.radio_5g_count;
         self.rlte += r.radio_lte_count;
+        self.rltem += r.radio_ltem_count;
         self.r3g += r.radio_3g_count;
         if r.last_observed_date > self.last_observed_date {
             self.last_observed_date = r.last_observed_date.clone();
@@ -759,6 +802,7 @@ impl AccBucket {
         let dominant_radio = pick_dominant_radio(
             self.r5g,
             self.rlte,
+            self.rltem,
             self.r3g,
             self.offline_count,
             self.sample_count,
@@ -1042,6 +1086,7 @@ fn feature_props_to_deltas(
                 rtt_count: if avg_rtt.is_some() { count } else { 0 },
                 radio_5g_count: if dom_radio == "5g" { count } else { 0 },
                 radio_lte_count: if dom_radio == "lte" { count } else { 0 },
+                radio_ltem_count: if dom_radio == "lte-m" { count } else { 0 },
                 radio_3g_count: if dom_radio == "3g" { count } else { 0 },
                 last_observed_date: date_str.clone(),
             });
@@ -1082,6 +1127,7 @@ fn feature_props_to_deltas(
         rtt_count: if avg_rtt.is_some() { count } else { 0 },
         radio_5g_count: if dom_radio == "5g" { count } else { 0 },
         radio_lte_count: if dom_radio == "lte" { count } else { 0 },
+        radio_ltem_count: if dom_radio == "lte-m" { count } else { 0 },
         radio_3g_count: if dom_radio == "3g" { count } else { 0 },
         last_observed_date: date_str,
     }]

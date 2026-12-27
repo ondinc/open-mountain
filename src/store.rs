@@ -197,6 +197,7 @@ impl Store {
         x: u32,
         y: u32,
         carrier: &str,
+        network: &str,
         limit: i64,
     ) -> Result<Option<(f64, Vec<RawCellRow>)>, StoreError> {
         let Some(bbox) = tile_to_bbox(z, x, y) else {
@@ -204,6 +205,7 @@ impl Store {
         };
         let filters = QueryFilters {
             carrier: carrier.to_string(),
+            network: network.to_string(),
             bbox: Some(bbox),
             min_samples: 1,
             source: None,
@@ -292,95 +294,121 @@ impl Store {
     }
 
     pub async fn get_hub_stats(&self) -> Result<HubStats, StoreError> {
-        let (total_cells, total_samples, last_observed_date, by_carrier_rows, registered_sources, active_sources) =
-            match self {
-                Self::Postgres(pool) => {
-                    let agg = sqlx::query(
-                        r#"
-                        SELECT
-                          COUNT(DISTINCT (c.lat_idx::text || ':' || c.lon_idx::text)) AS total_cells,
-                          COALESCE(SUM(c.sample_count), 0)::BIGINT AS total_samples,
-                          MAX(c.last_observed_date) AS last_observed_date,
-                          COUNT(DISTINCT c.source_id) AS active_sources
-                        FROM signal_cells c
-                        JOIN sources s ON s.id = c.source_id
-                        WHERE s.status = 'active'
-                        "#,
-                    )
+        let (
+            total_cells,
+            total_samples,
+            smartphone_cells,
+            smartphone_samples,
+            ltem_cells,
+            ltem_samples,
+            last_observed_date,
+            by_carrier_rows,
+            registered_sources,
+            active_sources,
+        ) = match self {
+            Self::Postgres(pool) => {
+                let agg = sqlx::query(
+                    r#"
+                    SELECT
+                      COUNT(DISTINCT (c.lat_idx::text || ':' || c.lon_idx::text)) AS total_cells,
+                      COALESCE(SUM(c.sample_count), 0)::BIGINT AS total_samples,
+                      COUNT(DISTINCT CASE WHEN c.radio_ltem_count < c.sample_count THEN (c.lat_idx::text || ':' || c.lon_idx::text) END) AS smartphone_cells,
+                      COALESCE(SUM(GREATEST(c.sample_count - c.radio_ltem_count, 0)), 0)::BIGINT AS smartphone_samples,
+                      COUNT(DISTINCT CASE WHEN c.radio_ltem_count > 0 THEN (c.lat_idx::text || ':' || c.lon_idx::text) END) AS ltem_cells,
+                      COALESCE(SUM(c.radio_ltem_count), 0)::BIGINT AS ltem_samples,
+                      MAX(c.last_observed_date) AS last_observed_date,
+                      COUNT(DISTINCT c.source_id) AS active_sources
+                    FROM signal_cells c
+                    JOIN sources s ON s.id = c.source_id
+                    WHERE s.status = 'active'
+                    "#,
+                )
+                .fetch_one(pool)
+                .await?;
+                let reg: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sources WHERE status = 'active'")
                     .fetch_one(pool)
                     .await?;
-                    let reg: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sources WHERE status = 'active'")
-                        .fetch_one(pool)
-                        .await?;
-                    let carrier_rows = sqlx::query(
-                        r#"
-                        SELECT c.carrier, COALESCE(SUM(c.sample_count), 0)::BIGINT AS cnt
-                        FROM signal_cells c
-                        JOIN sources s ON s.id = c.source_id
-                        WHERE s.status = 'active'
-                        GROUP BY c.carrier
-                        ORDER BY cnt DESC, c.carrier ASC
-                        "#,
-                    )
-                    .fetch_all(pool)
-                    .await?;
-                    let mut list = Vec::with_capacity(carrier_rows.len());
-                    for r in carrier_rows {
-                        list.push((r.get::<String, _>("carrier"), r.get::<i64, _>("cnt")));
-                    }
-                    (
-                        agg.get::<i64, _>("total_cells"),
-                        agg.get::<i64, _>("total_samples"),
-                        agg.get::<Option<String>, _>("last_observed_date"),
-                        list,
-                        reg,
-                        agg.get::<i64, _>("active_sources"),
-                    )
+                let carrier_rows = sqlx::query(
+                    r#"
+                    SELECT c.carrier, COALESCE(SUM(c.sample_count), 0)::BIGINT AS cnt
+                    FROM signal_cells c
+                    JOIN sources s ON s.id = c.source_id
+                    WHERE s.status = 'active'
+                    GROUP BY c.carrier
+                    ORDER BY cnt DESC, c.carrier ASC
+                    "#,
+                )
+                .fetch_all(pool)
+                .await?;
+                let mut list = Vec::with_capacity(carrier_rows.len());
+                for r in carrier_rows {
+                    list.push((r.get::<String, _>("carrier"), r.get::<i64, _>("cnt")));
                 }
-                Self::Sqlite(pool) => {
-                    let agg = sqlx::query(
-                        r#"
-                        SELECT
-                          COUNT(DISTINCT (c.lat_idx || ':' || c.lon_idx)) AS total_cells,
-                          COALESCE(SUM(c.sample_count), 0) AS total_samples,
-                          MAX(c.last_observed_date) AS last_observed_date,
-                          COUNT(DISTINCT c.source_id) AS active_sources
-                        FROM signal_cells c
-                        JOIN sources s ON s.id = c.source_id
-                        WHERE s.status = 'active'
-                        "#,
-                    )
+                (
+                    agg.get::<i64, _>("total_cells"),
+                    agg.get::<i64, _>("total_samples"),
+                    agg.get::<i64, _>("smartphone_cells"),
+                    agg.get::<i64, _>("smartphone_samples"),
+                    agg.get::<i64, _>("ltem_cells"),
+                    agg.get::<i64, _>("ltem_samples"),
+                    agg.get::<Option<String>, _>("last_observed_date"),
+                    list,
+                    reg,
+                    agg.get::<i64, _>("active_sources"),
+                )
+            }
+            Self::Sqlite(pool) => {
+                let agg = sqlx::query(
+                    r#"
+                    SELECT
+                      COUNT(DISTINCT (c.lat_idx || ':' || c.lon_idx)) AS total_cells,
+                      COALESCE(SUM(c.sample_count), 0) AS total_samples,
+                      COUNT(DISTINCT CASE WHEN c.radio_ltem_count < c.sample_count THEN (c.lat_idx || ':' || c.lon_idx) END) AS smartphone_cells,
+                      COALESCE(SUM(CASE WHEN c.sample_count > c.radio_ltem_count THEN c.sample_count - c.radio_ltem_count ELSE 0 END), 0) AS smartphone_samples,
+                      COUNT(DISTINCT CASE WHEN c.radio_ltem_count > 0 THEN (c.lat_idx || ':' || c.lon_idx) END) AS ltem_cells,
+                      COALESCE(SUM(c.radio_ltem_count), 0) AS ltem_samples,
+                      MAX(c.last_observed_date) AS last_observed_date,
+                      COUNT(DISTINCT c.source_id) AS active_sources
+                    FROM signal_cells c
+                    JOIN sources s ON s.id = c.source_id
+                    WHERE s.status = 'active'
+                    "#,
+                )
+                .fetch_one(pool)
+                .await?;
+                let reg: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sources WHERE status = 'active'")
                     .fetch_one(pool)
                     .await?;
-                    let reg: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sources WHERE status = 'active'")
-                        .fetch_one(pool)
-                        .await?;
-                    let carrier_rows = sqlx::query(
-                        r#"
-                        SELECT c.carrier, COALESCE(SUM(c.sample_count), 0) AS cnt
-                        FROM signal_cells c
-                        JOIN sources s ON s.id = c.source_id
-                        WHERE s.status = 'active'
-                        GROUP BY c.carrier
-                        ORDER BY cnt DESC, c.carrier ASC
-                        "#,
-                    )
-                    .fetch_all(pool)
-                    .await?;
-                    let mut list = Vec::with_capacity(carrier_rows.len());
-                    for r in carrier_rows {
-                        list.push((r.get::<String, _>("carrier"), r.get::<i64, _>("cnt")));
-                    }
-                    (
-                        agg.get::<i64, _>("total_cells"),
-                        agg.get::<i64, _>("total_samples"),
-                        agg.get::<Option<String>, _>("last_observed_date"),
-                        list,
-                        reg,
-                        agg.get::<i64, _>("active_sources"),
-                    )
+                let carrier_rows = sqlx::query(
+                    r#"
+                    SELECT c.carrier, COALESCE(SUM(c.sample_count), 0) AS cnt
+                    FROM signal_cells c
+                    JOIN sources s ON s.id = c.source_id
+                    WHERE s.status = 'active'
+                    GROUP BY c.carrier
+                    ORDER BY cnt DESC, c.carrier ASC
+                    "#,
+                )
+                .fetch_all(pool)
+                .await?;
+                let mut list = Vec::with_capacity(carrier_rows.len());
+                for r in carrier_rows {
+                    list.push((r.get::<String, _>("carrier"), r.get::<i64, _>("cnt")));
                 }
-            };
+                (
+                    agg.get::<i64, _>("total_cells"),
+                    agg.get::<i64, _>("total_samples"),
+                    agg.get::<i64, _>("smartphone_cells"),
+                    agg.get::<i64, _>("smartphone_samples"),
+                    agg.get::<i64, _>("ltem_cells"),
+                    agg.get::<i64, _>("ltem_samples"),
+                    agg.get::<Option<String>, _>("last_observed_date"),
+                    list,
+                    reg,
+                    agg.get::<i64, _>("active_sources"),
+                )
+            }
+        };
 
         let mut by_carrier = serde_json::Map::new();
         for (k, v) in by_carrier_rows {
@@ -393,6 +421,10 @@ impl Store {
             grid_degrees: OMS_GRID_DEGREES,
             total_cells,
             total_samples,
+            smartphone_cells,
+            smartphone_samples,
+            ltem_cells,
+            ltem_samples,
             by_carrier,
             active_sources,
             registered_sources,
@@ -1113,6 +1145,7 @@ async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(), StoreErr
             rtt_count BIGINT NOT NULL DEFAULT 0,
             radio_5g_count BIGINT NOT NULL DEFAULT 0,
             radio_lte_count BIGINT NOT NULL DEFAULT 0,
+            radio_ltem_count BIGINT NOT NULL DEFAULT 0,
             radio_3g_count BIGINT NOT NULL DEFAULT 0,
             last_observed_date TEXT NOT NULL,
             updated_at TEXT NOT NULL,
@@ -1138,6 +1171,7 @@ async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(), StoreErr
             rtt_count BIGINT NOT NULL DEFAULT 0,
             radio_5g_count BIGINT NOT NULL DEFAULT 0,
             radio_lte_count BIGINT NOT NULL DEFAULT 0,
+            radio_ltem_count BIGINT NOT NULL DEFAULT 0,
             radio_3g_count BIGINT NOT NULL DEFAULT 0,
             last_observed_date TEXT NOT NULL,
             updated_at TEXT NOT NULL,
@@ -1195,6 +1229,12 @@ async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(), StoreErr
     for s in stmts {
         sqlx::query(s).execute(pool).await?;
     }
+    sqlx::query("ALTER TABLE signal_cells ADD COLUMN IF NOT EXISTS radio_ltem_count BIGINT NOT NULL DEFAULT 0")
+        .execute(pool)
+        .await?;
+    sqlx::query("ALTER TABLE signal_tile_rollups ADD COLUMN IF NOT EXISTS radio_ltem_count BIGINT NOT NULL DEFAULT 0")
+        .execute(pool)
+        .await?;
 
     let now_iso = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     sqlx::query(
@@ -1248,6 +1288,7 @@ async fn init_sqlite(pool: &SqlitePool, seeds: &SeedConfig) -> Result<(), StoreE
             rtt_count INTEGER NOT NULL DEFAULT 0,
             radio_5g_count INTEGER NOT NULL DEFAULT 0,
             radio_lte_count INTEGER NOT NULL DEFAULT 0,
+            radio_ltem_count INTEGER NOT NULL DEFAULT 0,
             radio_3g_count INTEGER NOT NULL DEFAULT 0,
             last_observed_date TEXT NOT NULL,
             updated_at TEXT NOT NULL,
@@ -1274,6 +1315,7 @@ async fn init_sqlite(pool: &SqlitePool, seeds: &SeedConfig) -> Result<(), StoreE
             rtt_count INTEGER NOT NULL DEFAULT 0,
             radio_5g_count INTEGER NOT NULL DEFAULT 0,
             radio_lte_count INTEGER NOT NULL DEFAULT 0,
+            radio_ltem_count INTEGER NOT NULL DEFAULT 0,
             radio_3g_count INTEGER NOT NULL DEFAULT 0,
             last_observed_date TEXT NOT NULL,
             updated_at TEXT NOT NULL,
@@ -1333,6 +1375,21 @@ async fn init_sqlite(pool: &SqlitePool, seeds: &SeedConfig) -> Result<(), StoreE
     ];
     for s in stmts {
         sqlx::query(s).execute(pool).await?;
+    }
+    for tbl in ["signal_cells", "signal_tile_rollups"] {
+        let cols = sqlx::query(&format!("PRAGMA table_info({tbl})"))
+            .fetch_all(pool)
+            .await?;
+        let has_col = cols
+            .iter()
+            .any(|r| r.get::<String, _>("name") == "radio_ltem_count");
+        if !has_col {
+            sqlx::query(&format!(
+                "ALTER TABLE {tbl} ADD COLUMN radio_ltem_count INTEGER NOT NULL DEFAULT 0"
+            ))
+            .execute(pool)
+            .await?;
+        }
     }
 
     let now_iso = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
@@ -1437,9 +1494,9 @@ async fn pg_upsert_cell_deltas_tx(
               source_id, lat_idx, lon_idx, carrier,
               sample_count, reachable_count, offline_count,
               level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
-              radio_5g_count, radio_lte_count, radio_3g_count,
+              radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
               last_observed_date, updated_at
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
             ON CONFLICT(source_id, lat_idx, lon_idx, carrier) DO UPDATE SET
               sample_count = signal_cells.sample_count + EXCLUDED.sample_count,
               reachable_count = signal_cells.reachable_count + EXCLUDED.reachable_count,
@@ -1452,6 +1509,7 @@ async fn pg_upsert_cell_deltas_tx(
               rtt_count = signal_cells.rtt_count + EXCLUDED.rtt_count,
               radio_5g_count = signal_cells.radio_5g_count + EXCLUDED.radio_5g_count,
               radio_lte_count = signal_cells.radio_lte_count + EXCLUDED.radio_lte_count,
+              radio_ltem_count = signal_cells.radio_ltem_count + EXCLUDED.radio_ltem_count,
               radio_3g_count = signal_cells.radio_3g_count + EXCLUDED.radio_3g_count,
               last_observed_date = CASE
                 WHEN EXCLUDED.last_observed_date > signal_cells.last_observed_date THEN EXCLUDED.last_observed_date
@@ -1475,6 +1533,7 @@ async fn pg_upsert_cell_deltas_tx(
         .bind(d.rtt_count)
         .bind(d.radio_5g_count)
         .bind(d.radio_lte_count)
+        .bind(d.radio_ltem_count)
         .bind(d.radio_3g_count)
         .bind(&d.last_observed_date)
         .bind(now_iso)
@@ -1490,9 +1549,9 @@ async fn pg_upsert_cell_deltas_tx(
                   zoom, source_id, lat_idx, lon_idx, carrier,
                   sample_count, reachable_count, offline_count,
                   level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
-                  radio_5g_count, radio_lte_count, radio_3g_count,
+                  radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
                   last_observed_date, updated_at
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
                 ON CONFLICT(zoom, source_id, lat_idx, lon_idx, carrier) DO UPDATE SET
                   sample_count = signal_tile_rollups.sample_count + EXCLUDED.sample_count,
                   reachable_count = signal_tile_rollups.reachable_count + EXCLUDED.reachable_count,
@@ -1505,6 +1564,7 @@ async fn pg_upsert_cell_deltas_tx(
                   rtt_count = signal_tile_rollups.rtt_count + EXCLUDED.rtt_count,
                   radio_5g_count = signal_tile_rollups.radio_5g_count + EXCLUDED.radio_5g_count,
                   radio_lte_count = signal_tile_rollups.radio_lte_count + EXCLUDED.radio_lte_count,
+                  radio_ltem_count = signal_tile_rollups.radio_ltem_count + EXCLUDED.radio_ltem_count,
                   radio_3g_count = signal_tile_rollups.radio_3g_count + EXCLUDED.radio_3g_count,
                   last_observed_date = CASE
                     WHEN EXCLUDED.last_observed_date > signal_tile_rollups.last_observed_date THEN EXCLUDED.last_observed_date
@@ -1529,6 +1589,7 @@ async fn pg_upsert_cell_deltas_tx(
             .bind(d.rtt_count)
             .bind(d.radio_5g_count)
             .bind(d.radio_lte_count)
+            .bind(d.radio_ltem_count)
             .bind(d.radio_3g_count)
             .bind(&d.last_observed_date)
             .bind(now_iso)
@@ -1564,9 +1625,9 @@ async fn sq_upsert_cell_deltas_tx(
               source_id, lat_idx, lon_idx, carrier,
               sample_count, reachable_count, offline_count,
               level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
-              radio_5g_count, radio_lte_count, radio_3g_count,
+              radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
               last_observed_date, updated_at
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(source_id, lat_idx, lon_idx, carrier) DO UPDATE SET
               sample_count = sample_count + excluded.sample_count,
               reachable_count = reachable_count + excluded.reachable_count,
@@ -1579,6 +1640,7 @@ async fn sq_upsert_cell_deltas_tx(
               rtt_count = rtt_count + excluded.rtt_count,
               radio_5g_count = radio_5g_count + excluded.radio_5g_count,
               radio_lte_count = radio_lte_count + excluded.radio_lte_count,
+              radio_ltem_count = radio_ltem_count + excluded.radio_ltem_count,
               radio_3g_count = radio_3g_count + excluded.radio_3g_count,
               last_observed_date = CASE
                 WHEN excluded.last_observed_date > last_observed_date THEN excluded.last_observed_date
@@ -1602,6 +1664,7 @@ async fn sq_upsert_cell_deltas_tx(
         .bind(d.rtt_count)
         .bind(d.radio_5g_count)
         .bind(d.radio_lte_count)
+        .bind(d.radio_ltem_count)
         .bind(d.radio_3g_count)
         .bind(&d.last_observed_date)
         .bind(now_iso)
@@ -1617,9 +1680,9 @@ async fn sq_upsert_cell_deltas_tx(
                   zoom, source_id, lat_idx, lon_idx, carrier,
                   sample_count, reachable_count, offline_count,
                   level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
-                  radio_5g_count, radio_lte_count, radio_3g_count,
+                  radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
                   last_observed_date, updated_at
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(zoom, source_id, lat_idx, lon_idx, carrier) DO UPDATE SET
                   sample_count = sample_count + excluded.sample_count,
                   reachable_count = reachable_count + excluded.reachable_count,
@@ -1632,6 +1695,7 @@ async fn sq_upsert_cell_deltas_tx(
                   rtt_count = rtt_count + excluded.rtt_count,
                   radio_5g_count = radio_5g_count + excluded.radio_5g_count,
                   radio_lte_count = radio_lte_count + excluded.radio_lte_count,
+                  radio_ltem_count = radio_ltem_count + excluded.radio_ltem_count,
                   radio_3g_count = radio_3g_count + excluded.radio_3g_count,
                   last_observed_date = CASE
                     WHEN excluded.last_observed_date > last_observed_date THEN excluded.last_observed_date
@@ -1656,6 +1720,7 @@ async fn sq_upsert_cell_deltas_tx(
             .bind(d.rtt_count)
             .bind(d.radio_5g_count)
             .bind(d.radio_lte_count)
+            .bind(d.radio_ltem_count)
             .bind(d.radio_3g_count)
             .bind(&d.last_observed_date)
             .bind(now_iso)
@@ -1692,6 +1757,11 @@ async fn pg_query_signal_cells(
         conds.push(format!("c.source_id = ${idx}"));
         idx += 1;
     }
+    if filters.network == "ltem" {
+        conds.push("c.radio_ltem_count > 0".to_string());
+    } else if filters.network == "smartphone" {
+        conds.push("c.radio_ltem_count < c.sample_count".to_string());
+    }
     if filters.bbox.is_some() {
         conds.push(format!(
             "c.lat_idx >= ${} AND c.lat_idx <= ${} AND c.lon_idx >= ${} AND c.lon_idx <= ${}",
@@ -1709,7 +1779,7 @@ async fn pg_query_signal_cells(
           c.source_id, c.lat_idx, c.lon_idx, c.carrier,
           c.sample_count, c.reachable_count, c.offline_count,
           c.level_sum, c.level_count, c.dbm_sum, c.dbm_count, c.rtt_ms_sum, c.rtt_count,
-          c.radio_5g_count, c.radio_lte_count, c.radio_3g_count,
+          c.radio_5g_count, c.radio_lte_count, c.radio_ltem_count, c.radio_3g_count,
           c.last_observed_date
         FROM {table} c
         JOIN sources s ON s.id = c.source_id
@@ -1759,6 +1829,7 @@ async fn pg_query_signal_cells(
             rtt_count: r.get("rtt_count"),
             radio_5g_count: r.get("radio_5g_count"),
             radio_lte_count: r.get("radio_lte_count"),
+            radio_ltem_count: r.get("radio_ltem_count"),
             radio_3g_count: r.get("radio_3g_count"),
             last_observed_date: r.get("last_observed_date"),
         })
@@ -1787,6 +1858,11 @@ async fn sq_query_signal_cells(
     if filters.source.is_some() {
         conds.push("c.source_id = ?".to_string());
     }
+    if filters.network == "ltem" {
+        conds.push("c.radio_ltem_count > 0".to_string());
+    } else if filters.network == "smartphone" {
+        conds.push("c.radio_ltem_count < c.sample_count".to_string());
+    }
     if filters.bbox.is_some() {
         conds.push("c.lat_idx >= ? AND c.lat_idx <= ? AND c.lon_idx >= ? AND c.lon_idx <= ?".to_string());
     }
@@ -1797,7 +1873,7 @@ async fn sq_query_signal_cells(
           c.source_id, c.lat_idx, c.lon_idx, c.carrier,
           c.sample_count, c.reachable_count, c.offline_count,
           c.level_sum, c.level_count, c.dbm_sum, c.dbm_count, c.rtt_ms_sum, c.rtt_count,
-          c.radio_5g_count, c.radio_lte_count, c.radio_3g_count,
+          c.radio_5g_count, c.radio_lte_count, c.radio_ltem_count, c.radio_3g_count,
           c.last_observed_date
         FROM {table} c
         JOIN sources s ON s.id = c.source_id
@@ -1847,6 +1923,7 @@ async fn sq_query_signal_cells(
             rtt_count: r.get("rtt_count"),
             radio_5g_count: r.get("radio_5g_count"),
             radio_lte_count: r.get("radio_lte_count"),
+            radio_ltem_count: r.get("radio_ltem_count"),
             radio_3g_count: r.get("radio_3g_count"),
             last_observed_date: r.get("last_observed_date"),
         })

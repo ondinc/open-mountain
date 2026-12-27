@@ -959,3 +959,188 @@ async fn test_shared_test_vectors_and_developer_endpoints() {
     let tv_json = body_json(tv).await;
     assert_eq!(tv_json["specVersion"], "0.1");
 }
+
+#[tokio::test]
+async fn test_ltem_separation_and_network_filtering() {
+    let (app, store, admin_token) = make_test_app(empty_seeds()).await;
+    let auth_header = format!("Bearer {admin_token}");
+
+    // Register a device contributor source
+    let reg = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/admin/sources")
+                .header("authorization", &auth_header)
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "id": "ibuki-ltem",
+                        "name": "IBUKI GPS (LTE-M)",
+                        "kind": "device",
+                        "websiteUrl": "https://app.ibuki.run"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reg.status(), StatusCode::CREATED);
+    let ltem_key = body_json(reg).await["apiKey"].as_str().unwrap().to_string();
+
+    // Register smartphone source
+    let reg_phone = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/admin/sources")
+                .header("authorization", &auth_header)
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "id": "phone-test",
+                        "name": "Phone Test",
+                        "kind": "app"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reg_phone.status(), StatusCode::CREATED);
+    let phone_key = body_json(reg_phone).await["apiKey"].as_str().unwrap().to_string();
+
+    // Ingest one pure LTE-M cell (offline) and one pure smartphone cell (4G)
+    let ingest_ltem = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/signal/ingest")
+                .header("authorization", format!("Bearer {ltem_key}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "cells": [{
+                            "latIdx": 350221,
+                            "lonIdx": 1357964,
+                            "carrier": "docomo",
+                            "sampleCount": 4,
+                            "reachableCount": 1,
+                            "offlineCount": 3,
+                            "radioLtemCount": 4,
+                            "dbmSum": -110,
+                            "dbmCount": 1,
+                            "lastObservedDate": "2026-12-27"
+                        }]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ingest_ltem.status(), StatusCode::OK);
+
+    let ingest_phone = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/signal/ingest")
+                .header("authorization", format!("Bearer {phone_key}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "cells": [{
+                            "latIdx": 350225,
+                            "lonIdx": 1357968,
+                            "carrier": "au",
+                            "sampleCount": 2,
+                            "reachableCount": 2,
+                            "offlineCount": 0,
+                            "radioLteCount": 2,
+                            "dbmSum": -180,
+                            "dbmCount": 2,
+                            "lastObservedDate": "2026-12-27"
+                        }]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ingest_phone.status(), StatusCode::OK);
+
+    // Verify stats split
+    let stats = store.get_hub_stats().await.unwrap();
+    assert_eq!(stats.total_cells, 2);
+    assert_eq!(stats.total_samples, 6);
+    assert_eq!(stats.smartphone_cells, 1);
+    assert_eq!(stats.smartphone_samples, 2);
+    assert_eq!(stats.ltem_cells, 1);
+    assert_eq!(stats.ltem_samples, 4);
+
+    // Verify GeoJSON ?network=smartphone
+    let res_phone = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/signal.geojson?network=smartphone")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_phone.status(), StatusCode::OK);
+    let phone_json = body_json(res_phone).await;
+    assert_eq!(phone_json["summary"]["totalCells"], 1);
+    assert_eq!(phone_json["features"][0]["properties"]["dominantRadio"], "lte");
+
+    // Verify GeoJSON ?network=ltem (offline LTE-M still carries dominantRadio="lte-m")
+    let res_ltem = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/signal.geojson?network=ltem")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_ltem.status(), StatusCode::OK);
+    let ltem_json = body_json(res_ltem).await;
+    assert_eq!(ltem_json["summary"]["totalCells"], 1);
+    assert_eq!(ltem_json["features"][0]["properties"]["status"], "offline");
+    assert_eq!(ltem_json["features"][0]["properties"]["dominantRadio"], "lte-m");
+
+    // Verify GeoJSON ?network=all returns both
+    let res_all = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/signal.geojson?network=all")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_all.status(), StatusCode::OK);
+    let all_json = body_json(res_all).await;
+    assert_eq!(all_json["summary"]["totalCells"], 2);
+
+    // Verify /signal page renders network toggle chips
+    let page = app
+        .oneshot(Request::builder().uri("/signal").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    let html = String::from_utf8(body_bytes(page).await.to_vec()).unwrap();
+    assert!(html.contains("data-network=\"smartphone\""));
+    assert!(html.contains("data-network=\"ltem\""));
+}

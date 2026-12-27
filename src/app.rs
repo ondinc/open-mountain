@@ -21,10 +21,10 @@ use crate::omb::{
 };
 use crate::oms::{
     aggregate_raw_samples, build_geojson_from_rows, feature_to_ndjson_line, fetch_federation_feed,
-    generate_api_key, normalize_carrier, normalize_carrier_filter, normalize_radio,
-    normalize_source_id, parse_bbox, sha256_hex, timing_safe_equal_hex, validate_cell_deltas,
-    QueryFilters, SignalCellDeltaInput, SignalSampleInput, DEFAULT_TRIM_RADIUS_M, OMS_GRID_DEGREES,
-    OMS_LICENSE, OMS_SPEC_VERSION,
+    generate_api_key, normalize_carrier, normalize_carrier_filter, normalize_network_filter,
+    normalize_radio, normalize_source_id, parse_bbox, sha256_hex, timing_safe_equal_hex,
+    validate_cell_deltas, QueryFilters, SignalCellDeltaInput, SignalSampleInput,
+    DEFAULT_TRIM_RADIUS_M, OMS_GRID_DEGREES, OMS_LICENSE, OMS_SPEC_VERSION,
 };
 use crate::store::Store;
 use crate::updates::{render_updates_rss, UPDATES};
@@ -36,7 +36,7 @@ use crate::views::{
 const OPENAPI_YAML: &str = include_str!("../docs/openapi.yaml");
 const OMB_TEST_VECTORS_JSON: &str = include_str!("../docs/test-vectors/omb-v0.1.json");
 
-const VALID_KINDS: &[&str] = &["app", "hut", "race", "municipality", "community", "federation"];
+const VALID_KINDS: &[&str] = &["app", "device", "hut", "race", "municipality", "community", "federation"];
 
 #[derive(Clone)]
 pub struct AppConfig {
@@ -566,6 +566,7 @@ async fn feed_xml(
 #[derive(Deserialize)]
 struct SignalQuery {
     carrier: Option<String>,
+    network: Option<String>,
     bbox: Option<String>,
     #[serde(rename = "minSamples")]
     min_samples: Option<i64>,
@@ -581,18 +582,20 @@ async fn api_signal_geojson(
     Query(q): Query<SignalQuery>,
 ) -> Response {
     let carrier = normalize_carrier_filter(q.carrier.as_deref());
+    let network = normalize_network_filter(q.network.as_deref());
     let bbox_str = q.bbox.clone().unwrap_or_default();
     let min_samples = q.min_samples.unwrap_or(1).clamp(1, 1000);
     let source = normalize_source_id(q.source.as_deref());
     let limit = q.limit.unwrap_or(10_000).clamp(1, 50_000);
     let cache_key = format!(
-        "geojson:{carrier}:{bbox_str}:{min_samples}:{}:{limit}",
+        "geojson:{carrier}:{network}:{bbox_str}:{min_samples}:{}:{limit}",
         source.as_deref().unwrap_or("")
     );
 
     if state.cache.get(&cache_key).is_none() {
         let filters = QueryFilters {
             carrier: carrier.clone(),
+            network: network.clone(),
             bbox: parse_bbox(q.bbox.as_deref()),
             min_samples,
             source,
@@ -644,6 +647,7 @@ async fn api_signal_ndjson(
     Query(q): Query<SignalQuery>,
 ) -> Response {
     let carrier = normalize_carrier_filter(q.carrier.as_deref());
+    let network = normalize_network_filter(q.network.as_deref());
     let bbox_str = q.bbox.clone().unwrap_or_default();
     let min_samples = q.min_samples.unwrap_or(1).clamp(1, 1000);
     let source = normalize_source_id(q.source.as_deref());
@@ -653,6 +657,7 @@ async fn api_signal_ndjson(
     if q.stream.as_deref() == Some("1") {
         let filters = QueryFilters {
             carrier: carrier.clone(),
+            network: network.clone(),
             bbox: parse_bbox(q.bbox.as_deref()),
             min_samples,
             source,
@@ -689,7 +694,7 @@ async fn api_signal_ndjson(
     }
 
     let cache_key = format!(
-        "ndjson:{carrier}:{bbox_str}:{min_samples}:{}:{limit}",
+        "ndjson:{carrier}:{network}:{bbox_str}:{min_samples}:{}:{limit}",
         source.as_deref().unwrap_or("")
     );
     let disp = if q.download.as_deref() == Some("1") {
@@ -701,6 +706,7 @@ async fn api_signal_ndjson(
     if state.cache.get(&cache_key).is_none() {
         let filters = QueryFilters {
             carrier: carrier.clone(),
+            network: network.clone(),
             bbox: parse_bbox(q.bbox.as_deref()),
             min_samples,
             source,
@@ -743,6 +749,7 @@ async fn api_signal_ndjson(
 #[derive(Deserialize)]
 struct TileQuery {
     carrier: Option<String>,
+    network: Option<String>,
     #[serde(rename = "minSamples")]
     min_samples: Option<i64>,
     limit: Option<i64>,
@@ -768,6 +775,7 @@ async fn api_signal_tile(
         return json_with_oms(StatusCode::BAD_REQUEST, json!({ "error": "Invalid tile y" }));
     };
     let carrier = normalize_carrier_filter(q.carrier.as_deref());
+    let network = normalize_network_filter(q.network.as_deref());
     let min_samples = q.min_samples.unwrap_or(1).clamp(1, 1000);
     let limit = q.limit.unwrap_or(5_000).clamp(1, 20_000);
     let fmt = if is_json { "json" } else { "geojson" };
@@ -776,10 +784,10 @@ async fn api_signal_tile(
     } else {
         "application/geo+json; charset=utf-8"
     };
-    let cache_key = format!("tile:{z}:{x}:{y}:{fmt}:{carrier}:{min_samples}:{limit}");
+    let cache_key = format!("tile:{z}:{x}:{y}:{fmt}:{carrier}:{network}:{min_samples}:{limit}");
 
     if state.cache.get(&cache_key).is_none() {
-        let fetched = match state.store.query_tile_cells(z, x, y, &carrier, limit).await {
+        let fetched = match state.store.query_tile_cells(z, x, y, &carrier, &network, limit).await {
             Ok(Some(v)) => v,
             Ok(None) => {
                 return json_with_oms(
