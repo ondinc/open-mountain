@@ -370,10 +370,12 @@
       source: 'oms-cells',
       'source-layer': 'oms',
       maxzoom: 5,
+      layout: {
+        'circle-sort-key': sortExpr
+      },
       paint: {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 3.5, 4, 5.5],
         'circle-color': colorExpr,
-        'circle-sort-key': sortExpr,
         'circle-opacity': 0.85
       }
     });
@@ -396,9 +398,11 @@
       type: 'circle',
       source: 'oms-cells',
       'source-layer': 'oms',
+      layout: {
+        'circle-sort-key': sortExpr
+      },
       paint: {
         'circle-color': colorExpr,
-        'circle-sort-key': sortExpr,
         'circle-blur': 0.9,
         'circle-opacity': dark ? 0.36 : 0.32,
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, 5, 5, 8, 8, 11, 11, 13, 14, 15, 17, 24]
@@ -409,9 +413,11 @@
       type: 'circle',
       source: 'oms-cells',
       'source-layer': 'oms',
+      layout: {
+        'circle-sort-key': sortExpr
+      },
       paint: {
         'circle-color': colorExpr,
-        'circle-sort-key': sortExpr,
         'circle-blur': 0.45,
         'circle-opacity': dark ? 0.58 : 0.52,
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, 3, 5, 4.5, 8, 6.5, 11, 7.5, 14, 9, 17, 14]
@@ -424,9 +430,11 @@
       type: 'circle',
       source: 'oms-cells',
       'source-layer': 'oms',
+      layout: {
+        'circle-sort-key': sortExpr
+      },
       paint: {
         'circle-color': colorExpr,
-        'circle-sort-key': sortExpr,
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, 2.2, 5, 2.5, 8, 2.8, 11, 3.3, 14, 4.2, 17, 6.5],
         'circle-opacity': 0.82,
         'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 15, 0, 16, 0.7],
