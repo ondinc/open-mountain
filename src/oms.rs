@@ -388,20 +388,27 @@ pub fn normalize_source_id(raw: Option<&str>) -> Option<String> {
 }
 
 pub fn coerce_utc_date(raw_date: Option<&str>, timestamp_ms: Option<f64>) -> String {
+    let today = Utc::now().format("%Y-%m-%d").to_string();
     if let Some(d) = raw_date {
         let t = d.trim();
         if t.len() >= 10 && NaiveDate::parse_from_str(&t[..10], "%Y-%m-%d").is_ok() {
-            return t[..10].to_string();
+            let parsed = &t[..10];
+            return if parsed > today.as_str() {
+                today
+            } else {
+                parsed.to_string()
+            };
         }
     }
     if let Some(ms) = timestamp_ms {
         if ms.is_finite() && ms > 0.0 {
             if let Some(dt) = DateTime::<Utc>::from_timestamp_millis(ms as i64) {
-                return dt.format("%Y-%m-%d").to_string();
+                let parsed = dt.format("%Y-%m-%d").to_string();
+                return if parsed > today { today } else { parsed };
             }
         }
     }
-    Utc::now().format("%Y-%m-%d").to_string()
+    today
 }
 
 pub fn quantize_grid(lat: f64, lon: f64) -> (i32, i32) {
@@ -1206,4 +1213,18 @@ pub async fn fetch_federation_feed(feed_url: &str) -> Result<(Url, Vec<SignalCel
         .map_err(|e| format!("Feed body read failed: {e}"))?;
     let deltas = parse_federation_feed(&text)?;
     Ok((safe_url, deltas))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coerce_utc_date_clamps_future_dates_to_today() {
+        let today = Utc::now().format("%Y-%m-%d").to_string();
+        assert_eq!(coerce_utc_date(Some("2034-07-06"), None), today);
+        assert_eq!(coerce_utc_date(Some("2024-03-15"), None), "2024-03-15");
+        let far_future_ms = (Utc::now().timestamp_millis() + 365 * 86_400_000_i64) as f64;
+        assert_eq!(coerce_utc_date(None, Some(far_future_ms)), today);
+    }
 }

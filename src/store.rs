@@ -1235,6 +1235,12 @@ async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(), StoreErr
     sqlx::query("ALTER TABLE signal_tile_rollups ADD COLUMN IF NOT EXISTS radio_ltem_count BIGINT NOT NULL DEFAULT 0")
         .execute(pool)
         .await?;
+    sqlx::query("UPDATE signal_cells SET last_observed_date = to_char(CURRENT_DATE, 'YYYY-MM-DD') WHERE last_observed_date > to_char(CURRENT_DATE, 'YYYY-MM-DD')")
+        .execute(pool)
+        .await?;
+    sqlx::query("UPDATE signal_tile_rollups SET last_observed_date = to_char(CURRENT_DATE, 'YYYY-MM-DD') WHERE last_observed_date > to_char(CURRENT_DATE, 'YYYY-MM-DD')")
+        .execute(pool)
+        .await?;
 
     let now_iso = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     sqlx::query(
@@ -1391,6 +1397,12 @@ async fn init_sqlite(pool: &SqlitePool, seeds: &SeedConfig) -> Result<(), StoreE
             .await?;
         }
     }
+    sqlx::query("UPDATE signal_cells SET last_observed_date = strftime('%Y-%m-%d', 'now') WHERE last_observed_date > strftime('%Y-%m-%d', 'now')")
+        .execute(pool)
+        .await?;
+    sqlx::query("UPDATE signal_tile_rollups SET last_observed_date = strftime('%Y-%m-%d', 'now') WHERE last_observed_date > strftime('%Y-%m-%d', 'now')")
+        .execute(pool)
+        .await?;
 
     let now_iso = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     sqlx::query(
