@@ -14,7 +14,7 @@ pub use crate::carriers::{
 };
 
 pub const OMS_SPEC_VERSION: &str = "0.1";
-pub const OMS_LICENSE: &str = "CC0-1.0";
+pub const OMS_LICENSE: &str = "CC BY 4.0";
 pub const SIGNAL_GRID_SCALE: i32 = 10_000; // 0.0001° (~11m lat x ~9m lon around 35°N)
 pub const OMS_GRID_DEGREES: f64 = 1.0 / (SIGNAL_GRID_SCALE as f64);
 pub const DEFAULT_TRIM_RADIUS_M: f64 = 200.0;

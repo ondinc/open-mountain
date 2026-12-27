@@ -25,5 +25,5 @@ Avalanche transceivers achieved global interoperability when the community conve
 ## 4. Relationship to OSM and OMS
 
 - **OpenStreetMap (OSM)**: static trail and map geometry.
-- **Open Mountain Signal (OMS)**: live CC0-1.0 cellular reception hub (active today).
+- **Open Mountain Signal (OMS)**: live CC BY 4.0 cellular reception hub (active today).
 - **Open Mountain Beacon (OMB)**: offline proximity / fixed-station safety beacon working group (draft).

@@ -1,14 +1,22 @@
-CC0 1.0 Universal (Public Domain Dedication)
+Creative Commons Attribution 4.0 International (CC BY 4.0)
 
 All aggregated Open Mountain Signal (OMS) cellular reception datasets published
-through the Open Mountain Network hub are dedicated to the public domain under
-CC0 1.0 Universal:
+through the Open Mountain Network hub are licensed under Creative Commons
+Attribution 4.0 International (CC BY 4.0):
 
-https://creativecommons.org/publicdomain/zero/1.0/
+https://creativecommons.org/licenses/by/4.0/
 
-You may copy, modify, distribute, and use the aggregated dataset, including for
-commercial and safety-critical research purposes, without asking permission.
-Attribution is optional (example: "Data: Open Mountain Signal (CC0-1.0)").
+You may copy, modify, redistribute, and use the aggregated dataset for any
+purpose, including commercial applications and safety research, provided that
+you give appropriate credit:
+
+  © Open Mountain Network (OMS)
+  (with a link to https://openmountain.org/signal where links are supported)
+
+There is no Share-Alike restriction: you are not required to publish your own
+proprietary data or derived databases when combining OMS with other datasets.
+
+Note: Prior to 2026-12-28, OMS datasets were initially published under CC0-1.0.
 
 Disclaimer: Datasets are derived from real-world user measurements for reference
 only and do not guarantee connectivity or safety at any location or time.

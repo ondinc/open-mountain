@@ -1,7 +1,7 @@
 # Open Mountain Signal (OMS) v0.1 Specification (Hub Edition)
 
 - **Version**: `0.1`
-- **Data License**: [`CC0-1.0`](https://creativecommons.org/publicdomain/zero/1.0/)
+- **Data License**: [`CC BY 4.0`](https://creativecommons.org/licenses/by/4.0/) (Credit: `© Open Mountain Network (OMS)`)
 - **Hub Software License**: [`Apache-2.0`](../LICENSE)
 
 ## 1. Purpose
@@ -40,7 +40,10 @@ OMS supports mobile networks worldwide using a 3-tier normalization model so And
 | Global fallback | `mccmnc:<5–6 digits>` | `73001` | Any unlisted carrier worldwide |
 | Unset | `unknown` | — | Unset / unavailable |
 
-## 5. Read APIs (`CC0-1.0`, CORS `*`)
+## 5. Read APIs (`CC BY 4.0`, CORS `*`)
+
+- `GET /api/v1/oms/tiles/{z}/{x}/{y}.png` (styled 512×512 Retina coverage tiles)
+- `GET /api/v1/oms/tiles/{z}/{x}/{y}.mvt` (lean point-only MVT v2.1 vector tiles)
 
 - `GET /api/v1/signal.geojson`
 - `GET /api/v1/signal.ndjson`
@@ -60,7 +63,7 @@ Authenticated via `Authorization: Bearer <contributor-key>` (or `X-OMS-Contribut
 Rate-limited single-point observation (`lat`, `lon`, `carrier`, `status: good|weak|offline`) stored under `source_id = "community-spot"`. No IP address or user identifier is persisted.
 
 ### 6.3 Pull Federation (`https://`)
-Partners unwilling to push to an external endpoint may host their own public `CC0-1.0` OMS GeoJSON or NDJSON feed over HTTPS. The hub validates the URL against private/loopback IP ranges and syncs it into that partner's isolated `source_id`.
+Partners unwilling to push to an external endpoint may host their own public `CC BY 4.0` OMS GeoJSON or NDJSON feed over HTTPS. The hub validates the URL against private/loopback IP ranges and syncs it into that partner's isolated `source_id`.
 
 ## 7. Privacy & Safety Safeguards
 
@@ -72,15 +75,15 @@ Partners unwilling to push to an external endpoint may host their own public `CC
 
 ## 8. Related Projects & Complementarity
 
-OMS intentionally focuses on a clear gap — **trail-resolution (`0.0001°`) cellular reachability including confirmed offline dead zones, published under `CC0-1.0` via a neutral two-way OSS hub** — and complements existing initiatives:
+OMS intentionally focuses on a clear gap — **trail-resolution (`0.0001°`) cellular reachability including confirmed offline dead zones, published under `CC BY 4.0` via a neutral two-way OSS hub** — and complements existing initiatives:
 
 | Project / Category | Focus | License / Model | How OMS Complements It |
 | --- | --- | --- | --- |
 | **OpenStreetMap (OSM)** | Static trail, road, and terrain geometry | `ODbL` | OMS never duplicates trail geometry; it layers live signal measurements on top of OSM. |
 | **OpenCelliD / beaconDB** | Cell tower & Wi-Fi locations for geolocation | `CC BY-SA 4.0` / Public Domain | Geolocation databases map where towers exist; OMS measures real reachability and confirmed `offline` zones on mountain trails. |
-| **CellMapper / Opensignal / nPerf** | Signal strength, band, and speed maps | Proprietary / Commercial | Raw bulk datasets and backend hubs are closed; OMS is fully open (`Apache-2.0` + `CC0-1.0`). |
+| **CellMapper / Opensignal / nPerf** | Signal strength, band, and speed maps | Proprietary / Commercial | Raw bulk datasets and backend hubs are closed; OMS is fully open (`Apache-2.0` + `CC BY 4.0`). |
 | **Ookla Open Data** | Quarterly speed-test tiles | `CC BY-NC-SA 4.0` | Non-commercial license and active speed-test bias exclude offline dead zones and commercial safety apps. |
-| **Regional Hiking Signal Maps** (e.g. Chizroid *Yama no Denpa Chizu* in Japan) | Community-logged hiking reception maps | Community web view / app ecosystem | Important pioneers in trail signal sharing; OMS adds an open `CC0-1.0` API, iOS/Android SDK, and multi-app two-way hub. |
+| **Regional Hiking Signal Maps** (e.g. Chizroid *Yama no Denpa Chizu* in Japan) | Community-logged hiking reception maps | Community web view / app ecosystem | Important pioneers in trail signal sharing; OMS adds an open `CC BY 4.0` API, iOS/Android SDK, and multi-app two-way hub. |
 
 ### Future Extensibility (`v0.2+`)
 Direct-to-cell satellite services complement terrestrial networks in open sky but remain limited by heavy forest canopy, deep valleys, and upload bandwidth. Future OMS revisions may add `satellite` as a `radio` value alongside `5g`, `lte`, `3g`, and `none`.

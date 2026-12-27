@@ -33,43 +33,14 @@
   var currentBasemap = 'topo';
   var activeProjection = 'globe';
   var tileRevision = 0;
+  var clickSeq = 0;
 
-  function signalColorExpr() {
-    return [
-      'case',
-      ['==', ['get', 'status'], 'offline'], '#dc2626',
-      ['all', ['==', ['get', 'status'], 'weak'], ['<', ['coalesce', ['get', 'reachableRate'], 1], 0.5]], '#ea580c',
-      ['==', ['get', 'status'], 'weak'], '#eab308',
-      [
-        'all',
-        ['==', ['get', 'status'], 'good'],
-        [
-          'any',
-          ['all', ['has', 'avgDbm'], ['>=', ['get', 'avgDbm'], -85]],
-          ['all', ['has', 'avgLevel'], ['>=', ['get', 'avgLevel'], 3.5]]
-        ]
-      ], '#15803d',
-      ['==', ['get', 'status'], 'good'], '#22c55e',
-      '#737373'
-    ];
-  }
-
-  function statusSortKeyExpr() {
-    return [
-      'match', ['get', 'status'],
-      'offline', 3,
-      'weak', 2,
-      'good', 1,
-      0
-    ];
-  }
-
-  function omsTileUrl() {
-    var qs = '?s=4&carrier=' + encodeURIComponent(currentCarrier)
+  function omsPngTileUrl() {
+    var qs = '?s=5&carrier=' + encodeURIComponent(currentCarrier)
       + '&network=' + encodeURIComponent(currentNetwork)
       + '&radio=' + encodeURIComponent(currentRadio)
       + (tileRevision > 0 ? '&v=' + tileRevision : '');
-    return window.location.origin + '/api/v1/oms/tiles/{z}/{x}/{y}.mvt' + qs;
+    return window.location.origin + '/api/v1/oms/tiles/{z}/{x}/{y}.png' + qs;
   }
 
   var demSource = null;
@@ -125,9 +96,17 @@
     style: styleForBasemap(currentBasemap, isDark()),
     center: REGIONS.global.center,
     zoom: REGIONS.global.zoom,
-    attributionControl: true
+    maxPitch: 75,
+    attributionControl: false
   });
-  map.addControl(new maplibregl.NavigationControl(), 'top-right');
+  map.addControl(
+    new maplibregl.AttributionControl({
+      compact: false,
+      customAttribution: '<a href="https://openmountain.org/signal" target="_blank" rel="noopener">© Open Mountain Network (OMS) · CC BY 4.0</a>'
+    }),
+    'bottom-right'
+  );
+  map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
   if (typeof maplibregl.GlobeControl === 'function') {
     map.addControl(new maplibregl.GlobeControl(), 'top-right');
   }
@@ -154,10 +133,47 @@
     }
   }
 
+  function findFirstSymbolLayerId() {
+    var styleLayers = (map.getStyle() && map.getStyle().layers) || [];
+    for (var i = 0; i < styleLayers.length; i += 1) {
+      if (styleLayers[i] && styleLayers[i].type === 'symbol') {
+        return styleLayers[i].id;
+      }
+    }
+    return undefined;
+  }
+
+  function ensureTerrainDemSource() {
+    if (!demSource) return;
+    try {
+      if (!map.getSource('oms-terrain-dem')) {
+        map.addSource('oms-terrain-dem', {
+          type: 'raster-dem',
+          tiles: [demSource.sharedDemProtocolUrl],
+          encoding: 'terrarium',
+          tileSize: 256,
+          maxzoom: 13
+        });
+      }
+    } catch (e) {}
+  }
+
+  function syncTerrainForPitch() {
+    if (!demSource || !map.getSource('oms-terrain-dem') || typeof map.setTerrain !== 'function') return;
+    var shouldEnable = map.getPitch() >= 5 && map.getZoom() >= 6;
+    var active = !!(typeof map.getTerrain === 'function' && map.getTerrain());
+    if (shouldEnable && !active) {
+      try { map.setTerrain({ source: 'oms-terrain-dem', exaggeration: 1.25 }); } catch (e) {}
+    } else if (!shouldEnable && active) {
+      try { map.setTerrain(null); } catch (e) {}
+    }
+  }
+
   function ensureTopoOverlays() {
     if (currentBasemap !== 'topo') return;
     var dark = isDark();
     var beforeRoad = map.getLayer('road_service_track') ? 'road_service_track' : undefined;
+    var firstSymbol = findFirstSymbolLayerId();
 
     if (demSource) {
       try {
@@ -255,123 +271,119 @@
     if (map.getSource('openmaptiles')) {
       try {
         if (!map.getLayer('oms-trails-track')) {
-          map.addLayer({
-            id: 'oms-trails-track',
-            type: 'line',
-            source: 'openmaptiles',
-            'source-layer': 'transportation',
-            minzoom: 10,
-            filter: [
-              'all',
-              ['==', ['get', 'class'], 'track'],
-              ['match', ['geometry-type'], ['LineString', 'MultiLineString'], true, false]
-            ],
-            paint: {
-              'line-color': dark ? '#d4a373' : '#8a5a2b',
-              'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.9, 14, 1.8],
-              'line-dasharray': [4, 2],
-              'line-opacity': 0.88
-            }
-          });
+          map.addLayer(
+            {
+              id: 'oms-trails-track',
+              type: 'line',
+              source: 'openmaptiles',
+              'source-layer': 'transportation',
+              minzoom: 10,
+              filter: [
+                'all',
+                ['==', ['get', 'class'], 'track'],
+                ['match', ['geometry-type'], ['LineString', 'MultiLineString'], true, false]
+              ],
+              paint: {
+                'line-color': dark ? '#d4a373' : '#8a5a2b',
+                'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.9, 14, 1.8],
+                'line-dasharray': [4, 2],
+                'line-opacity': 0.88
+              }
+            },
+            firstSymbol
+          );
         }
         if (!map.getLayer('oms-trails-path-casing')) {
-          map.addLayer({
-            id: 'oms-trails-path-casing',
-            type: 'line',
-            source: 'openmaptiles',
-            'source-layer': 'transportation',
-            minzoom: 10,
-            filter: [
-              'all',
-              ['==', ['get', 'class'], 'path'],
-              ['match', ['geometry-type'], ['LineString', 'MultiLineString'], true, false]
-            ],
-            paint: {
-              'line-color': dark ? 'rgba(12, 12, 12, 0.75)' : 'rgba(255, 255, 255, 0.82)',
-              'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2.2, 14, 3.6],
-              'line-opacity': 0.9
-            }
-          });
+          map.addLayer(
+            {
+              id: 'oms-trails-path-casing',
+              type: 'line',
+              source: 'openmaptiles',
+              'source-layer': 'transportation',
+              minzoom: 10,
+              filter: [
+                'all',
+                ['==', ['get', 'class'], 'path'],
+                ['match', ['geometry-type'], ['LineString', 'MultiLineString'], true, false]
+              ],
+              paint: {
+                'line-color': dark ? 'rgba(12, 12, 12, 0.75)' : 'rgba(255, 255, 255, 0.82)',
+                'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2.2, 14, 3.6],
+                'line-opacity': 0.9
+              }
+            },
+            firstSymbol
+          );
         }
         if (!map.getLayer('oms-trails-path')) {
-          map.addLayer({
-            id: 'oms-trails-path',
-            type: 'line',
-            source: 'openmaptiles',
-            'source-layer': 'transportation',
-            minzoom: 10,
-            filter: [
-              'all',
-              ['==', ['get', 'class'], 'path'],
-              ['match', ['geometry-type'], ['LineString', 'MultiLineString'], true, false]
-            ],
-            paint: {
-              'line-color': dark ? '#fbbf24' : '#9a3412',
-              'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.1, 14, 2.1],
-              'line-dasharray': [3, 2],
-              'line-opacity': 0.95
-            }
-          });
+          map.addLayer(
+            {
+              id: 'oms-trails-path',
+              type: 'line',
+              source: 'openmaptiles',
+              'source-layer': 'transportation',
+              minzoom: 10,
+              filter: [
+                'all',
+                ['==', ['get', 'class'], 'path'],
+                ['match', ['geometry-type'], ['LineString', 'MultiLineString'], true, false]
+              ],
+              paint: {
+                'line-color': dark ? '#fbbf24' : '#9a3412',
+                'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.1, 14, 2.1],
+                'line-dasharray': [3, 2],
+                'line-opacity': 0.95
+              }
+            },
+            firstSymbol
+          );
         }
       } catch (e) {}
     }
   }
 
   function ensureOmsLayers() {
-    var src = map.getSource('oms-cells');
+    var src = map.getSource('oms-coverage');
     if (src) {
       refreshOmsSource();
       return;
     }
-    map.addSource('oms-cells', {
-      type: 'vector',
-      tiles: [omsTileUrl()],
+    map.addSource('oms-coverage', {
+      type: 'raster',
+      tiles: [omsPngTileUrl()],
+      tileSize: 256,
       minzoom: 0,
-      maxzoom: 15
+      maxzoom: 16
     });
     var dark = isDark();
-    map.addLayer({
-      id: 'oms-signal-dots',
-      type: 'circle',
-      source: 'oms-cells',
-      'source-layer': 'oms',
-      layout: {
-        'circle-sort-key': statusSortKeyExpr()
+    var opacity = currentBasemap === 'opentopomap'
+      ? (dark ? 0.96 : 0.90)
+      : (dark ? 1.0 : 0.96);
+    // Trails were inserted before firstSymbol, so placing coverage right before
+    // firstSymbol renders: terrain & trails < coverage < place/elevation labels.
+    var beforeId = currentBasemap === 'opentopomap' ? undefined : findFirstSymbolLayerId();
+    map.addLayer(
+      {
+        id: 'oms-coverage-raster',
+        type: 'raster',
+        source: 'oms-coverage',
+        paint: {
+          'raster-opacity': opacity,
+          'raster-fade-duration': 100
+        }
       },
-      paint: {
-        'circle-color': signalColorExpr(),
-        'circle-blur': 0,
-        'circle-opacity': dark
-          ? ['interpolate', ['linear'], ['zoom'], 0, 0.84, 5, 0.70, 9, 0.58, 13, 0.54, 16, 0.60]
-          : ['interpolate', ['linear'], ['zoom'], 0, 0.78, 5, 0.64, 9, 0.52, 13, 0.48, 16, 0.54],
-        'circle-radius': [
-          'interpolate', ['linear'], ['zoom'],
-          0, 3.0,
-          4, 3.6,
-          6, 4.8,
-          7, 3.2,
-          9, 4.8,
-          10, 3.8,
-          11, 4.8,
-          12, 5.8,
-          13, 4.2,
-          14, 5.5,
-          15, 7.2,
-          16, 9.5,
-          17, 12.0
-        ]
-      }
-    });
+      beforeId
+    );
   }
 
   function refreshOmsSource() {
-    var src = map.getSource('oms-cells');
+    var src = map.getSource('oms-coverage');
     if (src && typeof src.setTiles === 'function') {
-      src.setTiles([omsTileUrl()]);
+      src.setTiles([omsPngTileUrl()]);
     } else if (map.isStyleLoaded()) {
       try {
-        if (map.getLayer('oms-signal-dots')) map.removeLayer('oms-signal-dots');
-        if (map.getSource('oms-cells')) map.removeSource('oms-cells');
+        if (map.getLayer('oms-coverage-raster')) map.removeLayer('oms-coverage-raster');
+        if (map.getSource('oms-coverage')) map.removeSource('oms-coverage');
       } catch (e) {}
       ensureOmsLayers();
     }
@@ -424,10 +436,14 @@
 
   map.on('style.load', function () {
     applySkyAndProjection();
+    ensureTerrainDemSource();
     ensureTopoOverlays();
     ensureOmsLayers();
+    syncTerrainForPitch();
   });
 
+  map.on('pitch', syncTerrainForPitch);
+  map.on('zoomend', syncTerrainForPitch);
   map.on('load', refreshStats);
 
   // Fullscreen map mode (desktop & iOS Safari compatible)
@@ -489,22 +505,54 @@
     new maplibregl.Popup().setLngLat(lngLat).setHTML(html).addTo(map);
   }
 
-  function handleCellClick(e) {
-    var f = e.features && e.features[0];
-    if (!f) return;
-    showCellPopup(e.lngLat, f);
-  }
-  map.on('click', 'oms-signal-dots', handleCellClick);
-  map.on('mouseenter', 'oms-signal-dots', function () { map.getCanvas().style.cursor = 'pointer'; });
-  map.on('mouseleave', 'oms-signal-dots', function () { map.getCanvas().style.cursor = ''; });
-
-  map.on('click', function (e) {
+  map.on('click', async function (e) {
     var latInput = document.getElementById('spot-lat');
     var lonInput = document.getElementById('spot-lon');
     if (latInput && lonInput) {
       latInput.value = e.lngLat.lat.toFixed(4);
       lonInput.value = e.lngLat.lng.toFixed(4);
     }
+
+    var seq = (clickSeq += 1);
+    var z = map.getZoom();
+    var pxPerDeg = (512 * Math.pow(2, z)) / 360;
+    var dLon = Math.max(0.0003, Math.min(14 / pxPerDeg, 0.75));
+    var cosLat = Math.max(0.2, Math.cos((e.lngLat.lat * Math.PI) / 180));
+    var dLat = Math.max(0.0003, Math.min(dLon * cosLat, 0.75));
+    var minLon = Math.max(-180, e.lngLat.lng - dLon).toFixed(6);
+    var maxLon = Math.min(180, e.lngLat.lng + dLon).toFixed(6);
+    var minLat = Math.max(-85.05, e.lngLat.lat - dLat).toFixed(6);
+    var maxLat = Math.min(85.05, e.lngLat.lat + dLat).toFixed(6);
+
+    try {
+      var url = '/api/v1/signal.geojson?bbox=' + encodeURIComponent(minLon + ',' + minLat + ',' + maxLon + ',' + maxLat)
+        + '&carrier=' + encodeURIComponent(currentCarrier)
+        + '&network=' + encodeURIComponent(currentNetwork)
+        + '&radio=' + encodeURIComponent(currentRadio)
+        + '&limit=25';
+      var res = await fetch(url);
+      if (!res.ok || seq !== clickSeq) return;
+      var data = await res.json();
+      if (seq !== clickSeq || !data || !Array.isArray(data.features) || data.features.length === 0) return;
+
+      var best = null;
+      var bestDist = Infinity;
+      for (var i = 0; i < data.features.length; i += 1) {
+        var f = data.features[i];
+        var coords = f && f.geometry && f.geometry.coordinates;
+        if (!Array.isArray(coords) || coords.length < 2) continue;
+        var dx = coords[0] - e.lngLat.lng;
+        var dy = coords[1] - e.lngLat.lat;
+        var d2 = dx * dx + dy * dy;
+        if (d2 < bestDist) {
+          bestDist = d2;
+          best = f;
+        }
+      }
+      if (best) {
+        showCellPopup(e.lngLat, best);
+      }
+    } catch (err) {}
   });
 
   window.addEventListener('omn-theme-change', function (ev) {

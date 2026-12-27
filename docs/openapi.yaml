@@ -4,7 +4,7 @@ info:
   version: "0.2.0"
   description: |
     Neutral, open-source hub APIs for:
-    - **Open Mountain Signal (OMS v0.1)**: Real-world mountain cellular reception mesh (`0.0001°`, CC0-1.0) with ZXY zoom pyramid tiles.
+    - **Open Mountain Signal (OMS v0.1)**: Real-world mountain cellular reception mesh (`0.0001°`, CC BY 4.0 — credit `© Open Mountain Network (OMS)`) with ZXY zoom pyramid tiles (`.png`, `.mvt`, `.geojson`, `.json`).
     - **Open Mountain Beacon (OMB v0.1)**: Off-grid BLE encounter relay ("Blind Post Office") with X25519 + AES-256-GCM end-to-end encryption (`omb-x25519-aes256gcm-v1`, 72h TTL).
   license:
     name: Apache-2.0
@@ -14,7 +14,7 @@ servers:
     description: Production Open Mountain Network Hub
 tags:
   - name: OMS Read
-    description: Public CC0-1.0 cellular reception reads (no auth, CORS *)
+    description: Public CC BY 4.0 cellular reception reads (no auth, CORS *, credit "© Open Mountain Network (OMS)")
   - name: OMS Write
     description: Contributor ingestion, spot reports, and partner applications
   - name: OMB v0.1
@@ -40,6 +40,96 @@ paths:
                   runtime: { type: string }
                   store: { type: string, enum: [postgres, sqlite] }
                   specVersion: { type: string }
+
+  /api/v1/oms/tiles/{z}/{x}/{y}.png:
+    get:
+      tags: [OMS Read]
+      summary: Styled Retina ZXY coverage tile (512×512 PNG, capped overlap deepening)
+      description: |
+        Official styled coverage tiles ready to overlay with `tileSize: 256` on MapLibre or Leaflet.
+        Returns `204 No Content` for empty tiles. Credit: `© Open Mountain Network (OMS)` (`CC BY 4.0`).
+      parameters:
+        - name: z
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0, maximum: 16 }
+        - name: x
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0 }
+        - name: y
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0 }
+        - name: carrier
+          in: query
+          schema: { type: string, default: all }
+        - name: network
+          in: query
+          schema: { type: string, default: all, enum: [all, smartphone, ltem] }
+        - name: radio
+          in: query
+          schema: { type: string, default: all, enum: [all, 5g, lte, ltem, 3g] }
+        - name: minSamples
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 30000, default: 25000 }
+      responses:
+        "200":
+          description: 512×512 RGBA PNG coverage tile
+          content:
+            image/png: {}
+        "204":
+          description: No data in tile
+        "400":
+          description: Invalid tile coordinates
+
+  /api/v1/oms/tiles/{z}/{x}/{y}.mvt:
+    get:
+      tags: [OMS Read]
+      summary: Lean point-only Mapbox Vector Tile v2.1 (`oms` layer)
+      description: |
+        Binary MVT containing the `"oms"` POINT layer with full attributes for custom styling and analysis.
+        Returns `204 No Content` for empty tiles. Credit: `© Open Mountain Network (OMS)` (`CC BY 4.0`).
+      parameters:
+        - name: z
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0, maximum: 16 }
+        - name: x
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0 }
+        - name: y
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0 }
+        - name: carrier
+          in: query
+          schema: { type: string, default: all }
+        - name: network
+          in: query
+          schema: { type: string, default: all, enum: [all, smartphone, ltem] }
+        - name: radio
+          in: query
+          schema: { type: string, default: all, enum: [all, 5g, lte, ltem, 3g] }
+        - name: minSamples
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 30000, default: 20000 }
+      responses:
+        "200":
+          description: Mapbox Vector Tile protobuf
+          content:
+            application/vnd.mapbox-vector-tile: {}
+        "204":
+          description: No data in tile
+        "400":
+          description: Invalid tile coordinates
 
   /api/v1/oms/tiles/{z}/{x}/{y}.geojson:
     get:

@@ -20,6 +20,16 @@ pub struct UpdateItem {
 
 pub const UPDATES: &[UpdateItem] = &[
     UpdateItem {
+        id: "2026-12-28-ccby4-dual-tiles-3d-terrain",
+        date: "2026-12-28",
+        tag: "OMS",
+        title_ja: "OMS ライセンスを CC BY 4.0 へ変更、公式 PNG タイル＋軽量 MVT の二本立て配信と 3D 地形表示に対応",
+        title_en: "Updated OMS license to CC BY 4.0, added styled PNG + lean MVT dual tiles and 3D terrain on tilt",
+        summary_ja: "OMS 公開データのライセンスを CC BY 4.0（クレジット表記「© Open Mountain Network (OMS)」のみ必須、Share-Alike なし）へ更新しました。あわせて、そのまま貼れる公式 Retina .png カバレッジタイル（上限付き重なり濃淡・トレイル手前＆地名ラベルの下）と加工向けの軽量点専用 .mvt の二本立て配信、地図を傾けた際の自動 3D 地形表示、右下帰属表示の常時展開に対応しました。",
+        summary_en: "Updated the OMS data license to CC BY 4.0 (attribution \"© Open Mountain Network (OMS)\", no Share-Alike). Added dual OSM-style tile delivery—official Retina .png coverage tiles (capped overlap deepening, above trails and below labels) alongside lean point-only .mvt vector tiles—plus automatic 3D terrain on tilt and always-open map attribution.",
+        href: Some("/signal"),
+    },
+    UpdateItem {
         id: "2026-12-26-developer-kit-spm-openapi",
         date: "2026-12-26",
         tag: "SDK",

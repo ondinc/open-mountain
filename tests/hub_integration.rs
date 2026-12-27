@@ -268,7 +268,7 @@ async fn test_partner_ingest_multisource_pause_and_zxy_tiles() {
         geo_all.headers().get("access-control-allow-origin").unwrap(),
         "*"
     );
-    assert_eq!(geo_all.headers().get("x-oms-license").unwrap(), "CC0-1.0");
+    assert_eq!(geo_all.headers().get("x-oms-license").unwrap(), "CC BY 4.0");
     let all_json = body_json(geo_all).await;
     assert_eq!(all_json["summary"]["totalCells"], 1);
     assert_eq!(all_json["summary"]["totalSamples"], 6);
@@ -1172,6 +1172,44 @@ async fn test_ltem_separation_and_network_filtering() {
     assert!(!html.contains("data-viz=\"mesh\""));
     assert!(!html.contains("data-viz=\"surface\""));
     assert!(!html.contains("data-viz=\"dots\""));
+    assert!(html.contains("CC BY 4.0"));
+    assert!(!html.contains("CC0-1.0"));
+    assert!(html.contains("compact: false"));
+    assert!(html.contains("visualizePitch: true"));
+    assert!(html.contains("setTerrain"));
+
+    // Verify styled Retina PNG coverage tile returns 200 OK, image/png, no gzip, and PNG signature
+    let res_png = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/oms/tiles/13/7186/3244.png?network=all")
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_png.status(), StatusCode::OK);
+    assert_eq!(
+        res_png.headers().get("content-type").and_then(|v| v.to_str().ok()),
+        Some("image/png")
+    );
+    assert!(res_png.headers().get(header::CONTENT_ENCODING).is_none());
+    let png_bytes = body_bytes(res_png).await;
+    assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let res_png_empty = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/oms/tiles/13/0/0.png?network=all")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_png_empty.status(), StatusCode::NO_CONTENT);
 
     // Verify lean point-only MVT binary tile returns 200 OK ("oms" layer only, no "oms_grid")
     let res_mvt = app

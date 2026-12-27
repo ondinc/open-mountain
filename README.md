@@ -2,7 +2,7 @@
 
 Neutral, open-source hub, SDKs, and specifications for living mountain safety layers:
 
-- **Open Mountain Signal (OMS v0.1)** — Real-world mountain cellular reception mesh (`0.0001°`, ~11m × 9m) published under **CC0-1.0**, with pre-aggregated ZXY zoom pyramid tiles (`z2` / `z5` / `z8` / `z11` / `z13+`).
+- **Open Mountain Signal (OMS v0.1)** — Real-world mountain cellular reception mesh (`0.0001°`, ~11m × 9m) published under **CC BY 4.0** (credit: `© Open Mountain Network (OMS)`), with pre-aggregated ZXY zoom pyramid tiles (`z2` / `z5` / `z8` / `z11` / `z13+`) in both styled Retina `.png` and lean point-only `.mvt` formats.
 - **Open Mountain Beacon (OMB v0.1)** — Off-grid BLE encounter relay ("Blind Post Office") using 15-minute rotating ephemeral IDs and X25519 / AES-256-GCM end-to-end encryption (`omb-x25519-aes256gcm-v1`, 72h auto-expiry).
 - Static trail geometry belongs in **OpenStreetMap (OSM)**.
 
@@ -48,4 +48,4 @@ cargo clippy --all-targets -- -D warnings
 ## Licenses
 
 - Hub source code, SDKs, and Expo module: **Apache-2.0** (`LICENSE`)
-- Aggregated OMS data: **CC0-1.0** (`DATA-LICENSE`)
+- Aggregated OMS data: **CC BY 4.0** (`DATA-LICENSE`, credit: `© Open Mountain Network (OMS)`)

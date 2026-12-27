@@ -6,6 +6,7 @@ pub mod mvt;
 pub mod omb;
 pub mod oms;
 pub mod store;
+pub mod tile_png;
 pub mod updates;
 pub mod views;
 
