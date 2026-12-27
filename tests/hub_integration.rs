@@ -1547,6 +1547,7 @@ async fn test_postgres_end_to_end_when_configured() {
             Request::builder()
                 .method("POST")
                 .uri("/api/v1/omb/sightings")
+                .header(header::AUTHORIZATION, format!("Bearer {omb_key}"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     json!({
