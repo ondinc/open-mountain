@@ -1439,6 +1439,21 @@ async fn test_postgres_end_to_end_when_configured() {
                 "levelCount": 1,
                 "radioLteCount": 2,
                 "lastObservedDate": "2026-12-28"
+            },
+            {
+                "latIdx": 350221,
+                "lonIdx": 1357964,
+                "carrier": "docomo",
+                "sampleCount": 4,
+                "reachableCount": 4,
+                "offlineCount": 0,
+                "levelSum": 16,
+                "levelCount": 4,
+                "dbmSum": -280,
+                "dbmCount": 4,
+                "radioLtemCount": 4,
+                "periodMonth": "2021-06",
+                "lastObservedDate": "2021-06-15"
             }
         ]
     });
@@ -1483,7 +1498,51 @@ async fn test_postgres_end_to_end_when_configured() {
     )
     .await;
     assert!(stats["totalCells"].as_i64().unwrap() >= 2);
-    assert!(stats["totalSamples"].as_i64().unwrap() >= 5);
+    assert_eq!(stats["totalSamples"].as_i64(), Some(9));
+
+    let stats_3y = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/stats?period=3y")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(stats_3y["totalSamples"].as_i64(), Some(5));
+
+    let stats_old = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/stats?from=2021-01&to=2022-12")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(stats_old["totalCells"].as_i64(), Some(1));
+    assert_eq!(stats_old["totalSamples"].as_i64(), Some(4));
+
+    let geo_old = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/oms/tiles/13/7186/3244.geojson?from=2021-01&to=2022-12")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(geo_old["features"].as_array().unwrap().len(), 1);
+    assert_eq!(geo_old["summary"]["totalSamples"].as_i64(), Some(4));
 
     let r_png = app
         .clone()
@@ -1568,9 +1627,10 @@ async fn test_postgres_end_to_end_when_configured() {
     assert_eq!(r_post_omb.status(), StatusCode::ACCEPTED);
 
     let pulled = body_json(
-        app.oneshot(
-            Request::builder()
-                .uri("/api/v1/omb/issuers/0200/sightings")
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/omb/issuers/0200/sightings")
                 .header(header::AUTHORIZATION, format!("Bearer {omb_key}"))
                 .body(Body::empty())
                 .unwrap(),
@@ -1590,4 +1650,240 @@ async fn test_postgres_end_to_end_when_configured() {
     .unwrap();
     assert_eq!(opened.lat, 35.0221);
     let _ = store.prune_expired_omb_sightings().await.unwrap();
+
+    // Admin clear cells endpoint on Postgres 17
+    let r_del = app
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/api/v1/admin/sources/pg-device/cells")
+                .header(header::AUTHORIZATION, "Bearer pg-admin-token")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_del.status(), StatusCode::OK);
+    let del_json = body_json(r_del).await;
+    assert_eq!(del_json["deletedCells"].as_i64(), Some(3));
+}
+
+#[tokio::test]
+async fn test_period_filter_monthly_buckets_and_admin_clear() {
+    let (app, _store, admin_tok) = make_test_app(empty_seeds()).await;
+
+    // Register two sources
+    let s1 = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/sources")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "id": "src-period-a", "name": "Period A", "kind": "app" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    let key_a = s1["apiKey"].as_str().unwrap().to_string();
+
+    let s2 = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/sources")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "id": "src-period-b", "name": "Period B", "kind": "app" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    let key_b = s2["apiKey"].as_str().unwrap().to_string();
+
+    // Ingest same cell in 2021-06 and 2026-08 (plus backward-compatible ingest without periodMonth)
+    let r_a = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/signal/ingest")
+                .header(header::AUTHORIZATION, format!("Bearer {key_a}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "cells": [
+                            {
+                                "latIdx": 350221,
+                                "lonIdx": 1357964,
+                                "carrier": "docomo",
+                                "sampleCount": 2,
+                                "reachableCount": 2,
+                                "periodMonth": "2021-06",
+                                "lastObservedDate": "2021-06-15"
+                            },
+                            {
+                                "latIdx": 350221,
+                                "lonIdx": 1357964,
+                                "carrier": "docomo",
+                                "sampleCount": 3,
+                                "reachableCount": 3,
+                                "lastObservedDate": "2026-08-20"
+                            }
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_a.status(), StatusCode::OK);
+
+    // Distinct cell in source B (2026-09)
+    let r_b = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/signal/ingest")
+                .header(header::AUTHORIZATION, format!("Bearer {key_b}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "cells": [{
+                            "latIdx": 350250,
+                            "lonIdx": 1357990,
+                            "carrier": "au",
+                            "sampleCount": 4,
+                            "reachableCount": 4,
+                            "lastObservedDate": "2026-09-01"
+                        }]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_b.status(), StatusCode::OK);
+
+    // period=all merges 2021-06 + 2026-08 into 1 feature with 5 samples (plus cell B with 4)
+    let geo_all = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/signal.geojson?period=all")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(geo_all["summary"]["totalCells"].as_i64(), Some(2));
+    assert_eq!(geo_all["summary"]["totalSamples"].as_i64(), Some(9));
+
+    // period=3y excludes 2021-06 -> 3 + 4 = 7 samples
+    let geo_3y = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/signal.geojson?period=3y")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(geo_3y["summary"]["totalCells"].as_i64(), Some(2));
+    assert_eq!(geo_3y["summary"]["totalSamples"].as_i64(), Some(7));
+
+    // custom from..to returns only 2021-06 -> 1 cell, 2 samples
+    let geo_old = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/signal.geojson?from=2021-01&to=2022-12")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(geo_old["summary"]["totalCells"].as_i64(), Some(1));
+    assert_eq!(geo_old["summary"]["totalSamples"].as_i64(), Some(2));
+
+    // /api/v1/stats respects period & from/to
+    let stats_3y = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/stats?period=3y")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(stats_3y["totalSamples"].as_i64(), Some(7));
+
+    let stats_old = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/stats?from=2021-01&to=2022-12")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(stats_old["totalCells"].as_i64(), Some(1));
+    assert_eq!(stats_old["totalSamples"].as_i64(), Some(2));
+
+    // DELETE /api/v1/admin/sources/src-period-a/cells clears only source A
+    let r_del = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/api/v1/admin/sources/src-period-a/cells")
+                .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_del.status(), StatusCode::OK);
+    let del_json = body_json(r_del).await;
+    assert_eq!(del_json["deletedCells"].as_i64(), Some(2));
+
+    let stats_after = body_json(
+        app.oneshot(
+            Request::builder()
+                .uri("/api/v1/stats?period=all")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(stats_after["totalCells"].as_i64(), Some(1));
+    assert_eq!(stats_after["totalSamples"].as_i64(), Some(4));
 }

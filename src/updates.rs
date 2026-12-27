@@ -20,6 +20,16 @@ pub struct UpdateItem {
 
 pub const UPDATES: &[UpdateItem] = &[
     UpdateItem {
+        id: "2026-12-28-monthly-period-filter",
+        date: "2026-12-28",
+        tag: "OMS",
+        title_ja: "月単位バケットによる期間フィルタ（直近3年デフォルト／全期間・5年・2年・1年・任意期間指定）を追加",
+        title_en: "Added monthly-bucketed period filter (default last 3y, plus all/5y/2y/1y and custom YYYY-MM range)",
+        summary_ja: "基地局増設や世代交代による電波環境の変化を反映できるよう、セル集計を月単位 (period_month) に分割し、マップと全 API（タイル / GeoJSON / NDJSON / stats）に period および from/to クエリを追加しました。マップ表示は直近3年をデフォルトにし、API 省略時は後方互換のため全期間を返します。",
+        summary_en: "Split cell aggregates into monthly buckets (period_month) to reflect carrier upgrades over time and added period plus custom from/to query parameters across map tiles, GeoJSON, NDJSON, and stats APIs. Maps default to the last 3 years while API calls omitting period keep returning all-time data.",
+        href: Some("/signal"),
+    },
+    UpdateItem {
         id: "2026-12-28-ccby4-dual-tiles-3d-terrain",
         date: "2026-12-28",
         tag: "OMS",

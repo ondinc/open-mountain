@@ -24,6 +24,7 @@ pub(super) async fn init_sqlite(pool: &SqlitePool, seeds: &SeedConfig) -> Result
             lat_idx INTEGER NOT NULL,
             lon_idx INTEGER NOT NULL,
             carrier TEXT NOT NULL,
+            period_month TEXT NOT NULL DEFAULT '',
             sample_count INTEGER NOT NULL DEFAULT 0,
             reachable_count INTEGER NOT NULL DEFAULT 0,
             offline_count INTEGER NOT NULL DEFAULT 0,
@@ -39,7 +40,7 @@ pub(super) async fn init_sqlite(pool: &SqlitePool, seeds: &SeedConfig) -> Result
             radio_3g_count INTEGER NOT NULL DEFAULT 0,
             last_observed_date TEXT NOT NULL,
             updated_at TEXT NOT NULL,
-            PRIMARY KEY (source_id, lat_idx, lon_idx, carrier),
+            PRIMARY KEY (source_id, lat_idx, lon_idx, carrier, period_month),
             FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE
         )"#,
         "CREATE INDEX IF NOT EXISTS signal_cells_grid_idx ON signal_cells (lat_idx, lon_idx)",
@@ -51,6 +52,7 @@ pub(super) async fn init_sqlite(pool: &SqlitePool, seeds: &SeedConfig) -> Result
             lat_idx INTEGER NOT NULL,
             lon_idx INTEGER NOT NULL,
             carrier TEXT NOT NULL,
+            period_month TEXT NOT NULL DEFAULT '',
             sample_count INTEGER NOT NULL DEFAULT 0,
             reachable_count INTEGER NOT NULL DEFAULT 0,
             offline_count INTEGER NOT NULL DEFAULT 0,
@@ -66,7 +68,7 @@ pub(super) async fn init_sqlite(pool: &SqlitePool, seeds: &SeedConfig) -> Result
             radio_3g_count INTEGER NOT NULL DEFAULT 0,
             last_observed_date TEXT NOT NULL,
             updated_at TEXT NOT NULL,
-            PRIMARY KEY (zoom, source_id, lat_idx, lon_idx, carrier),
+            PRIMARY KEY (zoom, source_id, lat_idx, lon_idx, carrier, period_month),
             FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE
         )"#,
         "CREATE INDEX IF NOT EXISTS signal_tile_rollups_grid_idx ON signal_tile_rollups (zoom, lat_idx, lon_idx)",
@@ -137,6 +139,126 @@ pub(super) async fn init_sqlite(pool: &SqlitePool, seeds: &SeedConfig) -> Result
             .execute(pool)
             .await?;
         }
+        let has_period = cols
+            .iter()
+            .any(|r| r.get::<String, _>("name") == "period_month");
+        if !has_period {
+            let mut tx = pool.begin().await?;
+            if tbl == "signal_cells" {
+                sqlx::query(
+                    r#"CREATE TABLE signal_cells_new (
+                        source_id TEXT NOT NULL,
+                        lat_idx INTEGER NOT NULL,
+                        lon_idx INTEGER NOT NULL,
+                        carrier TEXT NOT NULL,
+                        period_month TEXT NOT NULL DEFAULT '',
+                        sample_count INTEGER NOT NULL DEFAULT 0,
+                        reachable_count INTEGER NOT NULL DEFAULT 0,
+                        offline_count INTEGER NOT NULL DEFAULT 0,
+                        level_sum INTEGER NOT NULL DEFAULT 0,
+                        level_count INTEGER NOT NULL DEFAULT 0,
+                        dbm_sum INTEGER NOT NULL DEFAULT 0,
+                        dbm_count INTEGER NOT NULL DEFAULT 0,
+                        rtt_ms_sum INTEGER NOT NULL DEFAULT 0,
+                        rtt_count INTEGER NOT NULL DEFAULT 0,
+                        radio_5g_count INTEGER NOT NULL DEFAULT 0,
+                        radio_lte_count INTEGER NOT NULL DEFAULT 0,
+                        radio_ltem_count INTEGER NOT NULL DEFAULT 0,
+                        radio_3g_count INTEGER NOT NULL DEFAULT 0,
+                        last_observed_date TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        PRIMARY KEY (source_id, lat_idx, lon_idx, carrier, period_month),
+                        FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE
+                    )"#,
+                )
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query(
+                    r#"INSERT INTO signal_cells_new (
+                        source_id, lat_idx, lon_idx, carrier, period_month,
+                        sample_count, reachable_count, offline_count,
+                        level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
+                        radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
+                        last_observed_date, updated_at
+                    )
+                    SELECT
+                        source_id, lat_idx, lon_idx, carrier, substr(last_observed_date, 1, 7),
+                        sample_count, reachable_count, offline_count,
+                        level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
+                        radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
+                        last_observed_date, updated_at
+                    FROM signal_cells"#,
+                )
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query("DROP TABLE signal_cells").execute(&mut *tx).await?;
+                sqlx::query("ALTER TABLE signal_cells_new RENAME TO signal_cells").execute(&mut *tx).await?;
+                sqlx::query("CREATE INDEX IF NOT EXISTS signal_cells_grid_idx ON signal_cells (lat_idx, lon_idx)").execute(&mut *tx).await?;
+                sqlx::query("CREATE INDEX IF NOT EXISTS signal_cells_carrier_idx ON signal_cells (carrier, sample_count)").execute(&mut *tx).await?;
+                sqlx::query("CREATE INDEX IF NOT EXISTS signal_cells_source_idx ON signal_cells (source_id)").execute(&mut *tx).await?;
+            } else {
+                sqlx::query(
+                    r#"CREATE TABLE signal_tile_rollups_new (
+                        zoom INTEGER NOT NULL,
+                        source_id TEXT NOT NULL,
+                        lat_idx INTEGER NOT NULL,
+                        lon_idx INTEGER NOT NULL,
+                        carrier TEXT NOT NULL,
+                        period_month TEXT NOT NULL DEFAULT '',
+                        sample_count INTEGER NOT NULL DEFAULT 0,
+                        reachable_count INTEGER NOT NULL DEFAULT 0,
+                        offline_count INTEGER NOT NULL DEFAULT 0,
+                        level_sum INTEGER NOT NULL DEFAULT 0,
+                        level_count INTEGER NOT NULL DEFAULT 0,
+                        dbm_sum INTEGER NOT NULL DEFAULT 0,
+                        dbm_count INTEGER NOT NULL DEFAULT 0,
+                        rtt_ms_sum INTEGER NOT NULL DEFAULT 0,
+                        rtt_count INTEGER NOT NULL DEFAULT 0,
+                        radio_5g_count INTEGER NOT NULL DEFAULT 0,
+                        radio_lte_count INTEGER NOT NULL DEFAULT 0,
+                        radio_ltem_count INTEGER NOT NULL DEFAULT 0,
+                        radio_3g_count INTEGER NOT NULL DEFAULT 0,
+                        last_observed_date TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        PRIMARY KEY (zoom, source_id, lat_idx, lon_idx, carrier, period_month),
+                        FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE
+                    )"#,
+                )
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query(
+                    r#"INSERT INTO signal_tile_rollups_new (
+                        zoom, source_id, lat_idx, lon_idx, carrier, period_month,
+                        sample_count, reachable_count, offline_count,
+                        level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
+                        radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
+                        last_observed_date, updated_at
+                    )
+                    SELECT
+                        zoom, source_id, lat_idx, lon_idx, carrier, substr(last_observed_date, 1, 7),
+                        sample_count, reachable_count, offline_count,
+                        level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
+                        radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
+                        last_observed_date, updated_at
+                    FROM signal_tile_rollups"#,
+                )
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query("DROP TABLE signal_tile_rollups").execute(&mut *tx).await?;
+                sqlx::query("ALTER TABLE signal_tile_rollups_new RENAME TO signal_tile_rollups").execute(&mut *tx).await?;
+                sqlx::query("CREATE INDEX IF NOT EXISTS signal_tile_rollups_grid_idx ON signal_tile_rollups (zoom, lat_idx, lon_idx)").execute(&mut *tx).await?;
+                sqlx::query("CREATE INDEX IF NOT EXISTS signal_tile_rollups_source_idx ON signal_tile_rollups (source_id)").execute(&mut *tx).await?;
+            }
+            tx.commit().await?;
+        }
+    }
+    for idx_sql in [
+        "CREATE INDEX IF NOT EXISTS signal_cells_grid_period_idx ON signal_cells (lat_idx, lon_idx, period_month)",
+        "CREATE INDEX IF NOT EXISTS signal_cells_period_idx ON signal_cells (period_month)",
+        "CREATE INDEX IF NOT EXISTS signal_tile_rollups_grid_period_idx ON signal_tile_rollups (zoom, lat_idx, lon_idx, period_month)",
+        "CREATE INDEX IF NOT EXISTS signal_tile_rollups_period_idx ON signal_tile_rollups (period_month)",
+    ] {
+        sqlx::query(idx_sql).execute(pool).await?;
     }
     sqlx::query("UPDATE signal_cells SET last_observed_date = strftime('%Y-%m-%d', 'now') WHERE last_observed_date > strftime('%Y-%m-%d', 'now')")
         .execute(pool)
@@ -211,13 +333,13 @@ pub(super) async fn sq_upsert_cell_deltas_tx(
         sqlx::query(
             r#"
             INSERT INTO signal_cells (
-              source_id, lat_idx, lon_idx, carrier,
+              source_id, lat_idx, lon_idx, carrier, period_month,
               sample_count, reachable_count, offline_count,
               level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
               radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
               last_observed_date, updated_at
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-            ON CONFLICT(source_id, lat_idx, lon_idx, carrier) DO UPDATE SET
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(source_id, lat_idx, lon_idx, carrier, period_month) DO UPDATE SET
               sample_count = sample_count + excluded.sample_count,
               reachable_count = reachable_count + excluded.reachable_count,
               offline_count = offline_count + excluded.offline_count,
@@ -242,6 +364,7 @@ pub(super) async fn sq_upsert_cell_deltas_tx(
         .bind(d.lat_idx)
         .bind(d.lon_idx)
         .bind(&d.carrier)
+        .bind(&d.period_month)
         .bind(d.sample_count)
         .bind(d.reachable_count)
         .bind(d.offline_count)
@@ -266,13 +389,13 @@ pub(super) async fn sq_upsert_cell_deltas_tx(
             sqlx::query(
                 r#"
                 INSERT INTO signal_tile_rollups (
-                  zoom, source_id, lat_idx, lon_idx, carrier,
+                  zoom, source_id, lat_idx, lon_idx, carrier, period_month,
                   sample_count, reachable_count, offline_count,
                   level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
                   radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
                   last_observed_date, updated_at
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(zoom, source_id, lat_idx, lon_idx, carrier) DO UPDATE SET
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(zoom, source_id, lat_idx, lon_idx, carrier, period_month) DO UPDATE SET
                   sample_count = sample_count + excluded.sample_count,
                   reachable_count = reachable_count + excluded.reachable_count,
                   offline_count = offline_count + excluded.offline_count,
@@ -298,6 +421,7 @@ pub(super) async fn sq_upsert_cell_deltas_tx(
             .bind(r_lat)
             .bind(r_lon)
             .bind(&d.carrier)
+            .bind(&d.period_month)
             .bind(d.sample_count)
             .bind(d.reachable_count)
             .bind(d.offline_count)
@@ -344,24 +468,37 @@ pub(super) async fn sq_query_signal_cells(
     if filters.source.is_some() {
         conds.push("c.source_id = ?".to_string());
     }
-    if filters.network == "ltem" {
-        conds.push("c.radio_ltem_count > 0".to_string());
-    } else if filters.network == "smartphone" {
-        conds.push("c.radio_ltem_count < c.sample_count".to_string());
+    if filters.period_from.is_some() {
+        conds.push("c.period_month >= ?".to_string());
     }
-    match filters.radio.as_str() {
-        "5g" => conds.push("c.radio_5g_count > 0".to_string()),
-        "lte" => conds.push("c.radio_lte_count > 0".to_string()),
-        "ltem" => conds.push("c.radio_ltem_count > 0".to_string()),
-        "3g" => conds.push("c.radio_3g_count > 0".to_string()),
-        _ => {}
+    if filters.period_to.is_some() {
+        conds.push("c.period_month <= ?".to_string());
     }
     if filters.bbox.is_some() {
         conds.push("c.lat_idx >= ? AND c.lat_idx <= ? AND c.lon_idx >= ? AND c.lon_idx <= ?".to_string());
     }
 
+    let mut having_conds: Vec<&str> = Vec::new();
+    if filters.network == "ltem" {
+        having_conds.push("SUM(c.radio_ltem_count) > 0");
+    } else if filters.network == "smartphone" {
+        having_conds.push("SUM(c.radio_ltem_count) < SUM(c.sample_count)");
+    }
+    match filters.radio.as_str() {
+        "5g" => having_conds.push("SUM(c.radio_5g_count) > 0"),
+        "lte" => having_conds.push("SUM(c.radio_lte_count) > 0"),
+        "ltem" => having_conds.push("SUM(c.radio_ltem_count) > 0"),
+        "3g" => having_conds.push("SUM(c.radio_3g_count) > 0"),
+        _ => {}
+    }
+    let having_clause = if having_conds.is_empty() {
+        String::new()
+    } else {
+        format!("HAVING {}", having_conds.join(" AND "))
+    };
+
     let order_clause = if ordered {
-        "ORDER BY c.last_observed_date DESC, c.sample_count DESC"
+        "ORDER BY MAX(c.last_observed_date) DESC, SUM(c.sample_count) DESC"
     } else {
         ""
     };
@@ -369,13 +506,25 @@ pub(super) async fn sq_query_signal_cells(
         r#"
         SELECT
           c.source_id, c.lat_idx, c.lon_idx, c.carrier,
-          c.sample_count, c.reachable_count, c.offline_count,
-          c.level_sum, c.level_count, c.dbm_sum, c.dbm_count, c.rtt_ms_sum, c.rtt_count,
-          c.radio_5g_count, c.radio_lte_count, c.radio_ltem_count, c.radio_3g_count,
-          c.last_observed_date
+          SUM(c.sample_count) AS sample_count,
+          SUM(c.reachable_count) AS reachable_count,
+          SUM(c.offline_count) AS offline_count,
+          SUM(c.level_sum) AS level_sum,
+          SUM(c.level_count) AS level_count,
+          SUM(c.dbm_sum) AS dbm_sum,
+          SUM(c.dbm_count) AS dbm_count,
+          SUM(c.rtt_ms_sum) AS rtt_ms_sum,
+          SUM(c.rtt_count) AS rtt_count,
+          SUM(c.radio_5g_count) AS radio_5g_count,
+          SUM(c.radio_lte_count) AS radio_lte_count,
+          SUM(c.radio_ltem_count) AS radio_ltem_count,
+          SUM(c.radio_3g_count) AS radio_3g_count,
+          MAX(c.last_observed_date) AS last_observed_date
         FROM {table} c
         JOIN sources s ON s.id = c.source_id
         WHERE {}
+        GROUP BY c.source_id, c.lat_idx, c.lon_idx, c.carrier
+        {having_clause}
         {order_clause}
         LIMIT ?
         "#,
@@ -391,6 +540,12 @@ pub(super) async fn sq_query_signal_cells(
     }
     if let Some(src) = &filters.source {
         q = q.bind(src);
+    }
+    if let Some(pf) = &filters.period_from {
+        q = q.bind(pf);
+    }
+    if let Some(pt) = &filters.period_to {
+        q = q.bind(pt);
     }
     if let Some((min_lon, min_lat, max_lon, max_lat)) = filters.bbox {
         let scale = SIGNAL_GRID_SCALE as f64;

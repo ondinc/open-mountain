@@ -519,10 +519,24 @@ body.oms-map-fullscreen {
 html[data-theme="dark"] #oms-map {
   background: #090b10;
 }
+.period-custom-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+input[type="month"].map-month {
+  width: auto;
+  min-width: 128px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
 @media (max-width: 640px) {
   #oms-map { height: 400px; }
   .map-filter { width: 100%; justify-content: space-between; }
   .map-select { flex: 1; max-width: none; }
+  .period-custom-wrap { width: 100%; }
+  input[type="month"].map-month { flex: 1; min-width: 0; }
 }
 .legend {
   display: flex;

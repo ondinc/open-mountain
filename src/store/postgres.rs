@@ -23,6 +23,7 @@ pub(super) async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(
             lat_idx INTEGER NOT NULL,
             lon_idx INTEGER NOT NULL,
             carrier TEXT NOT NULL,
+            period_month TEXT NOT NULL DEFAULT '',
             sample_count BIGINT NOT NULL DEFAULT 0,
             reachable_count BIGINT NOT NULL DEFAULT 0,
             offline_count BIGINT NOT NULL DEFAULT 0,
@@ -38,7 +39,7 @@ pub(super) async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(
             radio_3g_count BIGINT NOT NULL DEFAULT 0,
             last_observed_date TEXT NOT NULL,
             updated_at TEXT NOT NULL,
-            PRIMARY KEY (source_id, lat_idx, lon_idx, carrier)
+            PRIMARY KEY (source_id, lat_idx, lon_idx, carrier, period_month)
         )"#,
         "CREATE INDEX IF NOT EXISTS signal_cells_grid_idx ON signal_cells (lat_idx, lon_idx)",
         "CREATE INDEX IF NOT EXISTS signal_cells_carrier_idx ON signal_cells (carrier, sample_count)",
@@ -49,6 +50,7 @@ pub(super) async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(
             lat_idx INTEGER NOT NULL,
             lon_idx INTEGER NOT NULL,
             carrier TEXT NOT NULL,
+            period_month TEXT NOT NULL DEFAULT '',
             sample_count BIGINT NOT NULL DEFAULT 0,
             reachable_count BIGINT NOT NULL DEFAULT 0,
             offline_count BIGINT NOT NULL DEFAULT 0,
@@ -64,7 +66,7 @@ pub(super) async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(
             radio_3g_count BIGINT NOT NULL DEFAULT 0,
             last_observed_date TEXT NOT NULL,
             updated_at TEXT NOT NULL,
-            PRIMARY KEY (zoom, source_id, lat_idx, lon_idx, carrier)
+            PRIMARY KEY (zoom, source_id, lat_idx, lon_idx, carrier, period_month)
         )"#,
         "CREATE INDEX IF NOT EXISTS signal_tile_rollups_grid_idx ON signal_tile_rollups (zoom, lat_idx, lon_idx)",
         "CREATE INDEX IF NOT EXISTS signal_tile_rollups_source_idx ON signal_tile_rollups (source_id)",
@@ -124,6 +126,56 @@ pub(super) async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(
     sqlx::query("ALTER TABLE signal_tile_rollups ADD COLUMN IF NOT EXISTS radio_ltem_count BIGINT NOT NULL DEFAULT 0")
         .execute(pool)
         .await?;
+    sqlx::query("ALTER TABLE signal_cells ADD COLUMN IF NOT EXISTS period_month TEXT NOT NULL DEFAULT ''")
+        .execute(pool)
+        .await?;
+    sqlx::query("ALTER TABLE signal_tile_rollups ADD COLUMN IF NOT EXISTS period_month TEXT NOT NULL DEFAULT ''")
+        .execute(pool)
+        .await?;
+    sqlx::query("UPDATE signal_cells SET period_month = SUBSTRING(last_observed_date FROM 1 FOR 7) WHERE period_month = ''")
+        .execute(pool)
+        .await?;
+    sqlx::query("UPDATE signal_tile_rollups SET period_month = SUBSTRING(last_observed_date FROM 1 FOR 7) WHERE period_month = ''")
+        .execute(pool)
+        .await?;
+    let cells_pk_has_period: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM pg_index i
+           JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+           WHERE i.indrelid = 'signal_cells'::regclass AND i.indisprimary AND a.attname = 'period_month'"#,
+    )
+    .fetch_one(pool)
+    .await?;
+    if cells_pk_has_period == 0 {
+        tracing::info!("Upgrading signal_cells primary key to include period_month");
+        sqlx::query(
+            "ALTER TABLE signal_cells DROP CONSTRAINT IF EXISTS signal_cells_pkey, ADD PRIMARY KEY (source_id, lat_idx, lon_idx, carrier, period_month)",
+        )
+        .execute(pool)
+        .await?;
+    }
+    let rollups_pk_has_period: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM pg_index i
+           JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+           WHERE i.indrelid = 'signal_tile_rollups'::regclass AND i.indisprimary AND a.attname = 'period_month'"#,
+    )
+    .fetch_one(pool)
+    .await?;
+    if rollups_pk_has_period == 0 {
+        tracing::info!("Upgrading signal_tile_rollups primary key to include period_month");
+        sqlx::query(
+            "ALTER TABLE signal_tile_rollups DROP CONSTRAINT IF EXISTS signal_tile_rollups_pkey, ADD PRIMARY KEY (zoom, source_id, lat_idx, lon_idx, carrier, period_month)",
+        )
+        .execute(pool)
+        .await?;
+    }
+    for idx_sql in [
+        "CREATE INDEX IF NOT EXISTS signal_cells_grid_period_idx ON signal_cells (lat_idx, lon_idx, period_month)",
+        "CREATE INDEX IF NOT EXISTS signal_cells_period_idx ON signal_cells (period_month)",
+        "CREATE INDEX IF NOT EXISTS signal_tile_rollups_grid_period_idx ON signal_tile_rollups (zoom, lat_idx, lon_idx, period_month)",
+        "CREATE INDEX IF NOT EXISTS signal_tile_rollups_period_idx ON signal_tile_rollups (period_month)",
+    ] {
+        sqlx::query(idx_sql).execute(pool).await?;
+    }
     sqlx::query("UPDATE signal_cells SET last_observed_date = to_char(CURRENT_DATE, 'YYYY-MM-DD') WHERE last_observed_date > to_char(CURRENT_DATE, 'YYYY-MM-DD')")
         .execute(pool)
         .await?;
@@ -199,6 +251,7 @@ pub(super) async fn pg_upsert_cell_deltas_tx(
         let mut lat_idx = Vec::with_capacity(chunk.len());
         let mut lon_idx = Vec::with_capacity(chunk.len());
         let mut carrier = Vec::with_capacity(chunk.len());
+        let mut period_month = Vec::with_capacity(chunk.len());
         let mut sample_count = Vec::with_capacity(chunk.len());
         let mut reachable_count = Vec::with_capacity(chunk.len());
         let mut offline_count = Vec::with_capacity(chunk.len());
@@ -217,6 +270,7 @@ pub(super) async fn pg_upsert_cell_deltas_tx(
             lat_idx.push(d.lat_idx);
             lon_idx.push(d.lon_idx);
             carrier.push(d.carrier.as_str());
+            period_month.push(d.period_month.as_str());
             sample_count.push(d.sample_count);
             reachable_count.push(d.reachable_count);
             offline_count.push(d.offline_count);
@@ -235,32 +289,32 @@ pub(super) async fn pg_upsert_cell_deltas_tx(
         sqlx::query(
             r#"
             INSERT INTO signal_cells (
-              source_id, lat_idx, lon_idx, carrier,
+              source_id, lat_idx, lon_idx, carrier, period_month,
               sample_count, reachable_count, offline_count,
               level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
               radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
               last_observed_date, updated_at
             )
             SELECT
-              $1, u.lat_idx, u.lon_idx, u.carrier,
+              $1, u.lat_idx, u.lon_idx, u.carrier, u.period_month,
               u.sample_count, u.reachable_count, u.offline_count,
               u.level_sum, u.level_count, u.dbm_sum, u.dbm_count, u.rtt_ms_sum, u.rtt_count,
               u.radio_5g_count, u.radio_lte_count, u.radio_ltem_count, u.radio_3g_count,
-              u.last_observed_date, $19
+              u.last_observed_date, $20
             FROM UNNEST(
-              $2::int4[], $3::int4[], $4::text[],
-              $5::int8[], $6::int8[], $7::int8[],
-              $8::int8[], $9::int8[], $10::int8[], $11::int8[], $12::int8[], $13::int8[],
-              $14::int8[], $15::int8[], $16::int8[], $17::int8[],
-              $18::text[]
+              $2::int4[], $3::int4[], $4::text[], $5::text[],
+              $6::int8[], $7::int8[], $8::int8[],
+              $9::int8[], $10::int8[], $11::int8[], $12::int8[], $13::int8[], $14::int8[],
+              $15::int8[], $16::int8[], $17::int8[], $18::int8[],
+              $19::text[]
             ) AS u(
-              lat_idx, lon_idx, carrier,
+              lat_idx, lon_idx, carrier, period_month,
               sample_count, reachable_count, offline_count,
               level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
               radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
               last_observed_date
             )
-            ON CONFLICT(source_id, lat_idx, lon_idx, carrier) DO UPDATE SET
+            ON CONFLICT(source_id, lat_idx, lon_idx, carrier, period_month) DO UPDATE SET
               sample_count = signal_cells.sample_count + EXCLUDED.sample_count,
               reachable_count = signal_cells.reachable_count + EXCLUDED.reachable_count,
               offline_count = signal_cells.offline_count + EXCLUDED.offline_count,
@@ -285,6 +339,7 @@ pub(super) async fn pg_upsert_cell_deltas_tx(
         .bind(&lat_idx)
         .bind(&lon_idx)
         .bind(&carrier)
+        .bind(&period_month)
         .bind(&sample_count)
         .bind(&reachable_count)
         .bind(&offline_count)
@@ -310,6 +365,7 @@ pub(super) async fn pg_upsert_cell_deltas_tx(
             let mut lat_idx = Vec::with_capacity(chunk.len());
             let mut lon_idx = Vec::with_capacity(chunk.len());
             let mut carrier = Vec::with_capacity(chunk.len());
+            let mut period_month = Vec::with_capacity(chunk.len());
             let mut sample_count = Vec::with_capacity(chunk.len());
             let mut reachable_count = Vec::with_capacity(chunk.len());
             let mut offline_count = Vec::with_capacity(chunk.len());
@@ -328,6 +384,7 @@ pub(super) async fn pg_upsert_cell_deltas_tx(
                 lat_idx.push(d.lat_idx);
                 lon_idx.push(d.lon_idx);
                 carrier.push(d.carrier.as_str());
+                period_month.push(d.period_month.as_str());
                 sample_count.push(d.sample_count);
                 reachable_count.push(d.reachable_count);
                 offline_count.push(d.offline_count);
@@ -346,32 +403,32 @@ pub(super) async fn pg_upsert_cell_deltas_tx(
             sqlx::query(
                 r#"
                 INSERT INTO signal_tile_rollups (
-                  zoom, source_id, lat_idx, lon_idx, carrier,
+                  zoom, source_id, lat_idx, lon_idx, carrier, period_month,
                   sample_count, reachable_count, offline_count,
                   level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
                   radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
                   last_observed_date, updated_at
                 )
                 SELECT
-                  $1, $2, u.lat_idx, u.lon_idx, u.carrier,
+                  $1, $2, u.lat_idx, u.lon_idx, u.carrier, u.period_month,
                   u.sample_count, u.reachable_count, u.offline_count,
                   u.level_sum, u.level_count, u.dbm_sum, u.dbm_count, u.rtt_ms_sum, u.rtt_count,
                   u.radio_5g_count, u.radio_lte_count, u.radio_ltem_count, u.radio_3g_count,
-                  u.last_observed_date, $20
+                  u.last_observed_date, $21
                 FROM UNNEST(
-                  $3::int4[], $4::int4[], $5::text[],
-                  $6::int8[], $7::int8[], $8::int8[],
-                  $9::int8[], $10::int8[], $11::int8[], $12::int8[], $13::int8[], $14::int8[],
-                  $15::int8[], $16::int8[], $17::int8[], $18::int8[],
-                  $19::text[]
+                  $3::int4[], $4::int4[], $5::text[], $6::text[],
+                  $7::int8[], $8::int8[], $9::int8[],
+                  $10::int8[], $11::int8[], $12::int8[], $13::int8[], $14::int8[], $15::int8[],
+                  $16::int8[], $17::int8[], $18::int8[], $19::int8[],
+                  $20::text[]
                 ) AS u(
-                  lat_idx, lon_idx, carrier,
+                  lat_idx, lon_idx, carrier, period_month,
                   sample_count, reachable_count, offline_count,
                   level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
                   radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
                   last_observed_date
                 )
-                ON CONFLICT(zoom, source_id, lat_idx, lon_idx, carrier) DO UPDATE SET
+                ON CONFLICT(zoom, source_id, lat_idx, lon_idx, carrier, period_month) DO UPDATE SET
                   sample_count = signal_tile_rollups.sample_count + EXCLUDED.sample_count,
                   reachable_count = signal_tile_rollups.reachable_count + EXCLUDED.reachable_count,
                   offline_count = signal_tile_rollups.offline_count + EXCLUDED.offline_count,
@@ -397,6 +454,7 @@ pub(super) async fn pg_upsert_cell_deltas_tx(
             .bind(&lat_idx)
             .bind(&lon_idx)
             .bind(&carrier)
+            .bind(&period_month)
             .bind(&sample_count)
             .bind(&reachable_count)
             .bind(&offline_count)
@@ -447,17 +505,13 @@ pub(super) async fn pg_query_signal_cells(
         conds.push(format!("c.source_id = ${idx}"));
         idx += 1;
     }
-    if filters.network == "ltem" {
-        conds.push("c.radio_ltem_count > 0".to_string());
-    } else if filters.network == "smartphone" {
-        conds.push("c.radio_ltem_count < c.sample_count".to_string());
+    if filters.period_from.is_some() {
+        conds.push(format!("c.period_month >= ${idx}"));
+        idx += 1;
     }
-    match filters.radio.as_str() {
-        "5g" => conds.push("c.radio_5g_count > 0".to_string()),
-        "lte" => conds.push("c.radio_lte_count > 0".to_string()),
-        "ltem" => conds.push("c.radio_ltem_count > 0".to_string()),
-        "3g" => conds.push("c.radio_3g_count > 0".to_string()),
-        _ => {}
+    if filters.period_to.is_some() {
+        conds.push(format!("c.period_month <= ${idx}"));
+        idx += 1;
     }
     if filters.bbox.is_some() {
         conds.push(format!(
@@ -470,8 +524,27 @@ pub(super) async fn pg_query_signal_cells(
         idx += 4;
     }
 
+    let mut having_conds: Vec<&str> = Vec::new();
+    if filters.network == "ltem" {
+        having_conds.push("SUM(c.radio_ltem_count) > 0");
+    } else if filters.network == "smartphone" {
+        having_conds.push("SUM(c.radio_ltem_count) < SUM(c.sample_count)");
+    }
+    match filters.radio.as_str() {
+        "5g" => having_conds.push("SUM(c.radio_5g_count) > 0"),
+        "lte" => having_conds.push("SUM(c.radio_lte_count) > 0"),
+        "ltem" => having_conds.push("SUM(c.radio_ltem_count) > 0"),
+        "3g" => having_conds.push("SUM(c.radio_3g_count) > 0"),
+        _ => {}
+    }
+    let having_clause = if having_conds.is_empty() {
+        String::new()
+    } else {
+        format!("HAVING {}", having_conds.join(" AND "))
+    };
+
     let order_clause = if ordered {
-        "ORDER BY c.last_observed_date DESC, c.sample_count DESC"
+        "ORDER BY MAX(c.last_observed_date) DESC, SUM(c.sample_count) DESC"
     } else {
         ""
     };
@@ -479,13 +552,25 @@ pub(super) async fn pg_query_signal_cells(
         r#"
         SELECT
           c.source_id, c.lat_idx, c.lon_idx, c.carrier,
-          c.sample_count, c.reachable_count, c.offline_count,
-          c.level_sum, c.level_count, c.dbm_sum, c.dbm_count, c.rtt_ms_sum, c.rtt_count,
-          c.radio_5g_count, c.radio_lte_count, c.radio_ltem_count, c.radio_3g_count,
-          c.last_observed_date
+          SUM(c.sample_count)::BIGINT AS sample_count,
+          SUM(c.reachable_count)::BIGINT AS reachable_count,
+          SUM(c.offline_count)::BIGINT AS offline_count,
+          SUM(c.level_sum)::BIGINT AS level_sum,
+          SUM(c.level_count)::BIGINT AS level_count,
+          SUM(c.dbm_sum)::BIGINT AS dbm_sum,
+          SUM(c.dbm_count)::BIGINT AS dbm_count,
+          SUM(c.rtt_ms_sum)::BIGINT AS rtt_ms_sum,
+          SUM(c.rtt_count)::BIGINT AS rtt_count,
+          SUM(c.radio_5g_count)::BIGINT AS radio_5g_count,
+          SUM(c.radio_lte_count)::BIGINT AS radio_lte_count,
+          SUM(c.radio_ltem_count)::BIGINT AS radio_ltem_count,
+          SUM(c.radio_3g_count)::BIGINT AS radio_3g_count,
+          MAX(c.last_observed_date) AS last_observed_date
         FROM {table} c
         JOIN sources s ON s.id = c.source_id
         WHERE {}
+        GROUP BY c.source_id, c.lat_idx, c.lon_idx, c.carrier
+        {having_clause}
         {order_clause}
         LIMIT ${idx}
         "#,
@@ -501,6 +586,12 @@ pub(super) async fn pg_query_signal_cells(
     }
     if let Some(src) = &filters.source {
         q = q.bind(src);
+    }
+    if let Some(pf) = &filters.period_from {
+        q = q.bind(pf);
+    }
+    if let Some(pt) = &filters.period_to {
+        q = q.bind(pt);
     }
     if let Some((min_lon, min_lat, max_lon, max_lat)) = filters.bbox {
         let scale = SIGNAL_GRID_SCALE as f64;

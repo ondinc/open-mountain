@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::IpAddr;
 use std::time::Duration;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -84,6 +84,8 @@ pub struct SignalCellDeltaInput {
     pub radio_ltem_count: Option<f64>,
     #[serde(rename = "radio3gCount")]
     pub radio_3g_count: Option<f64>,
+    #[serde(rename = "periodMonth")]
+    pub period_month: Option<String>,
     #[serde(rename = "lastObservedDate")]
     pub last_observed_date: Option<String>,
     #[serde(rename = "lastObservedAt")]
@@ -95,6 +97,7 @@ pub struct SignalCellDelta {
     pub lat_idx: i32,
     pub lon_idx: i32,
     pub carrier: String,
+    pub period_month: String,
     pub sample_count: i64,
     pub reachable_count: i64,
     pub offline_count: i64,
@@ -298,6 +301,8 @@ pub struct QueryFilters {
     pub carrier: String,
     pub network: String,
     pub radio: String,
+    pub period_from: Option<String>,
+    pub period_to: Option<String>,
     pub bbox: Option<(f64, f64, f64, f64)>,
     pub min_samples: i64,
     pub source: Option<String>,
@@ -399,6 +404,95 @@ pub fn normalize_source_id(raw: Option<&str>) -> Option<String> {
         return None;
     }
     Some(s)
+}
+
+pub fn parse_year_month(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim();
+    if s.len() < 7 {
+        return None;
+    }
+    let slice = &s[..7];
+    let bytes = slice.as_bytes();
+    if bytes[4] != b'-'
+        || !bytes[0..4].iter().all(|b| b.is_ascii_digit())
+        || !bytes[5..7].iter().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let year: i32 = slice[0..4].parse().ok()?;
+    let month: u32 = slice[5..7].parse().ok()?;
+    if !(2000..=2100).contains(&year) || !(1..=12).contains(&month) {
+        return None;
+    }
+    Some(format!("{year:04}-{month:02}"))
+}
+
+pub fn current_utc_year_month() -> String {
+    Utc::now().format("%Y-%m").to_string()
+}
+
+pub fn coerce_period_month(raw: Option<&str>, fallback_date: &str) -> String {
+    let now_ym = current_utc_year_month();
+    if let Some(ym) = parse_year_month(raw) {
+        return if ym > now_ym { now_ym } else { ym };
+    }
+    if let Some(ym) = parse_year_month(Some(fallback_date)) {
+        return if ym > now_ym { now_ym } else { ym };
+    }
+    now_ym
+}
+
+pub fn subtract_months_ym(year: i32, month: u32, months_back: u32) -> String {
+    let total = year as i64 * 12 + (month as i64 - 1) - months_back as i64;
+    let y = total.div_euclid(12);
+    let m = total.rem_euclid(12) + 1;
+    format!("{y:04}-{m:02}")
+}
+
+/// Resolves `period` (`all|5y|3y|2y|1y`) and optional explicit `from`/`to` (`YYYY-MM`).
+/// Returns `(period_from, period_to, cache_tag)`.
+pub fn resolve_period_range_at(
+    period: Option<&str>,
+    from: Option<&str>,
+    to: Option<&str>,
+    now_year: i32,
+    now_month: u32,
+) -> (Option<String>, Option<String>, String) {
+    let mut f = parse_year_month(from);
+    let mut t = parse_year_month(to);
+    if f.is_some() || t.is_some() {
+        if let (Some(fv), Some(tv)) = (&f, &t) {
+            if fv > tv {
+                std::mem::swap(&mut f, &mut t);
+            }
+        }
+        let tag = format!("{}..{}", f.as_deref().unwrap_or(""), t.as_deref().unwrap_or(""));
+        return (f, t, tag);
+    }
+
+    let months_back = match period.unwrap_or("all").trim().to_lowercase().as_str() {
+        "1y" => Some(11u32),
+        "2y" => Some(23u32),
+        "3y" => Some(35u32),
+        "5y" => Some(59u32),
+        _ => None,
+    };
+    if let Some(back) = months_back {
+        let start = subtract_months_ym(now_year, now_month, back);
+        let tag = format!("{start}..");
+        (Some(start), None, tag)
+    } else {
+        (None, None, "all".to_string())
+    }
+}
+
+pub fn resolve_period_range(
+    period: Option<&str>,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> (Option<String>, Option<String>, String) {
+    let now = Utc::now();
+    resolve_period_range_at(period, from, to, now.year(), now.month())
 }
 
 pub fn coerce_utc_date(raw_date: Option<&str>, timestamp_ms: Option<f64>) -> String {
@@ -603,7 +697,7 @@ pub fn aggregate_raw_samples(
         None
     };
 
-    let mut map: HashMap<(i32, i32, String), SignalCellDelta> = HashMap::new();
+    let mut map: HashMap<(i32, i32, String, String), SignalCellDelta> = HashMap::new();
     let mut accepted_samples = 0i64;
     let mut trimmed_samples = 0i64;
 
@@ -623,18 +717,20 @@ pub fn aggregate_raw_samples(
 
         let (lat_idx, lon_idx) = quantize_grid(s.lat, s.lon);
         let carrier = normalize_carrier(s.carrier.as_deref());
-        let key = (lat_idx, lon_idx, carrier.clone());
+        let date_str = coerce_utc_date(s.observed_date.as_deref(), s.timestamp_ms);
+        let period_month = coerce_period_month(None, &date_str);
+        let key = (lat_idx, lon_idx, carrier.clone(), period_month.clone());
         if let Some(existing) = map.get(&key) {
             if existing.sample_count >= max_per_cell {
                 continue;
             }
         }
 
-        let date_str = coerce_utc_date(s.observed_date.as_deref(), s.timestamp_ms);
         let delta = map.entry(key).or_insert_with(|| SignalCellDelta {
             lat_idx,
             lon_idx,
             carrier,
+            period_month,
             sample_count: 0,
             reachable_count: 0,
             offline_count: 0,
@@ -730,10 +826,31 @@ pub fn validate_cell_deltas(raw_cells: &[SignalCellDeltaInput]) -> Vec<SignalCel
             0
         };
 
+        let raw_date = c
+            .last_observed_date
+            .as_deref()
+            .or(c.last_observed_at.as_deref());
+        let has_explicit_date = raw_date
+            .and_then(|d| {
+                let t = d.trim();
+                (t.len() >= 10 && NaiveDate::parse_from_str(&t[..10], "%Y-%m-%d").is_ok()).then_some(())
+            })
+            .is_some();
+        let coerced_date = coerce_utc_date(raw_date, None);
+        let period_month = coerce_period_month(c.period_month.as_deref(), &coerced_date);
+        let last_observed_date = if has_explicit_date {
+            coerced_date
+        } else if parse_year_month(c.period_month.as_deref()).is_some() {
+            format!("{period_month}-01")
+        } else {
+            coerced_date
+        };
+
         out.push(SignalCellDelta {
             lat_idx: lat_idx as i32,
             lon_idx: lon_idx as i32,
             carrier: normalize_carrier(c.carrier.as_deref()),
+            period_month,
             sample_count,
             reachable_count,
             offline_count,
@@ -747,12 +864,7 @@ pub fn validate_cell_deltas(raw_cells: &[SignalCellDeltaInput]) -> Vec<SignalCel
             radio_lte_count: to_safe_i64(c.radio_lte_count, 0, sample_count).unwrap_or(0),
             radio_ltem_count: to_safe_i64(c.radio_ltem_count, 0, sample_count).unwrap_or(0),
             radio_3g_count: to_safe_i64(c.radio_3g_count, 0, sample_count).unwrap_or(0),
-            last_observed_date: coerce_utc_date(
-                c.last_observed_date
-                    .as_deref()
-                    .or(c.last_observed_at.as_deref()),
-                None,
-            ),
+            last_observed_date,
         });
     }
     out
@@ -1092,10 +1204,15 @@ fn feature_props_to_deltas(
                 .filter(|n| n.is_finite() && (0.0..=4.0).contains(n));
             let avg_rtt = to_safe_i64(b.get("avgRttMs").and_then(|v| v.as_f64()), 0, 60_000);
             let dom_radio = normalize_radio(b.get("dominantRadio").and_then(|v| v.as_str()));
+            let period_month = coerce_period_month(
+                b.get("periodMonth").and_then(|v| v.as_str()),
+                &date_str,
+            );
             out.push(SignalCellDelta {
                 lat_idx,
                 lon_idx,
                 carrier: normalize_carrier(b.get("carrier").and_then(|v| v.as_str())),
+                period_month,
                 sample_count: count,
                 reachable_count,
                 offline_count: (count - reachable_count).max(0),
@@ -1133,10 +1250,15 @@ fn feature_props_to_deltas(
         .filter(|n| n.is_finite() && (0.0..=4.0).contains(n));
     let avg_rtt = to_safe_i64(props.get("avgRttMs").and_then(|v| v.as_f64()), 0, 60_000);
     let dom_radio = normalize_radio(props.get("dominantRadio").and_then(|v| v.as_str()));
+    let period_month = coerce_period_month(
+        props.get("periodMonth").and_then(|v| v.as_str()),
+        &date_str,
+    );
     vec![SignalCellDelta {
         lat_idx,
         lon_idx,
         carrier: normalize_carrier(props.get("carrier").and_then(|v| v.as_str())),
+        period_month,
         sample_count: count,
         reachable_count,
         offline_count: (count - reachable_count).max(0),
@@ -1240,5 +1362,80 @@ mod tests {
         assert_eq!(coerce_utc_date(Some("2024-03-15"), None), "2024-03-15");
         let far_future_ms = (Utc::now().timestamp_millis() + 365 * 86_400_000_i64) as f64;
         assert_eq!(coerce_utc_date(None, Some(far_future_ms)), today);
+    }
+
+    #[test]
+    fn period_range_resolution_and_validation() {
+        assert_eq!(subtract_months_ym(2026, 12, 11), "2026-01");
+        assert_eq!(subtract_months_ym(2026, 12, 35), "2024-01");
+        assert_eq!(subtract_months_ym(2026, 2, 11), "2025-03");
+        assert_eq!(parse_year_month(Some("2024-08")), Some("2024-08".to_string()));
+        assert_eq!(parse_year_month(Some("2024-13")), None);
+        assert_eq!(parse_year_month(Some("invalid")), None);
+
+        let (f, t, tag) = resolve_period_range_at(Some("3y"), None, None, 2026, 12);
+        assert_eq!(f.as_deref(), Some("2024-01"));
+        assert_eq!(t, None);
+        assert_eq!(tag, "2024-01..");
+
+        let (f, t, tag) = resolve_period_range_at(Some("1y"), Some("2025-09"), Some("2024-02"), 2026, 12);
+        assert_eq!(f.as_deref(), Some("2024-02"));
+        assert_eq!(t.as_deref(), Some("2025-09"));
+        assert_eq!(tag, "2024-02..2025-09");
+
+        let (f, t, tag) = resolve_period_range_at(None, None, None, 2026, 12);
+        assert_eq!(f, None);
+        assert_eq!(t, None);
+        assert_eq!(tag, "all");
+
+        let deltas = validate_cell_deltas(&[
+            SignalCellDeltaInput {
+                lat_idx: 350221.0,
+                lon_idx: 1357964.0,
+                carrier: Some("docomo".to_string()),
+                sample_count: 2.0,
+                reachable_count: Some(2.0),
+                offline_count: None,
+                level_sum: None,
+                level_count: None,
+                dbm_sum: None,
+                dbm_count: None,
+                rtt_ms_sum: None,
+                rtt_count: None,
+                radio_5g_count: None,
+                radio_lte_count: None,
+                radio_ltem_count: Some(2.0),
+                radio_3g_count: None,
+                period_month: Some("2022-05".to_string()),
+                last_observed_date: None,
+                last_observed_at: None,
+            },
+            SignalCellDeltaInput {
+                lat_idx: 350221.0,
+                lon_idx: 1357964.0,
+                carrier: Some("docomo".to_string()),
+                sample_count: 1.0,
+                reachable_count: Some(1.0),
+                offline_count: None,
+                level_sum: None,
+                level_count: None,
+                dbm_sum: None,
+                dbm_count: None,
+                rtt_ms_sum: None,
+                rtt_count: None,
+                radio_5g_count: None,
+                radio_lte_count: None,
+                radio_ltem_count: None,
+                radio_3g_count: None,
+                period_month: None,
+                last_observed_date: Some("2025-04-12".to_string()),
+                last_observed_at: None,
+            },
+        ]);
+        assert_eq!(deltas.len(), 2);
+        assert_eq!(deltas[0].period_month, "2022-05");
+        assert_eq!(deltas[0].last_observed_date, "2022-05-01");
+        assert_eq!(deltas[1].period_month, "2025-04");
+        assert_eq!(deltas[1].last_observed_date, "2025-04-12");
     }
 }

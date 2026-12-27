@@ -231,6 +231,38 @@ impl Store {
         }
     }
 
+    pub async fn clear_source_cells(&self, source_id: &str) -> Result<u64, StoreError> {
+        let deleted = match self {
+            Self::Postgres(pool) => {
+                let mut tx = pool.begin().await?;
+                let res = sqlx::query("DELETE FROM signal_cells WHERE source_id = $1")
+                    .bind(source_id)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query("DELETE FROM signal_tile_rollups WHERE source_id = $1")
+                    .bind(source_id)
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                res.rows_affected()
+            }
+            Self::Sqlite(pool) => {
+                let mut tx = pool.begin().await?;
+                let res = sqlx::query("DELETE FROM signal_cells WHERE source_id = ?")
+                    .bind(source_id)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query("DELETE FROM signal_tile_rollups WHERE source_id = ?")
+                    .bind(source_id)
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                res.rows_affected()
+            }
+        };
+        Ok(deleted)
+    }
+
     pub async fn query_signal_cells(
         &self,
         filters: &QueryFilters,
@@ -250,6 +282,8 @@ impl Store {
         carrier: &str,
         network: &str,
         radio: &str,
+        period_from: Option<String>,
+        period_to: Option<String>,
         limit: i64,
         margin_deg: f64,
     ) -> Result<Option<(f64, Vec<RawCellRow>)>, StoreError> {
@@ -270,6 +304,8 @@ impl Store {
             carrier: carrier.to_string(),
             network: network.to_string(),
             radio: radio.to_string(),
+            period_from,
+            period_to,
             bbox: Some(bbox),
             min_samples: 1,
             source: None,
@@ -372,6 +408,14 @@ impl Store {
     }
 
     pub async fn get_hub_stats(&self) -> Result<HubStats, StoreError> {
+        self.get_hub_stats_for_period(None, None).await
+    }
+
+    pub async fn get_hub_stats_for_period(
+        &self,
+        period_from: Option<&str>,
+        period_to: Option<&str>,
+    ) -> Result<HubStats, StoreError> {
         let (
             total_cells,
             total_samples,
@@ -385,7 +429,17 @@ impl Store {
             active_sources,
         ) = match self {
             Self::Postgres(pool) => {
-                let agg = sqlx::query(
+                let mut conds = vec!["s.status = 'active'".to_string()];
+                let mut idx = 1usize;
+                if period_from.is_some() {
+                    conds.push(format!("c.period_month >= ${idx}"));
+                    idx += 1;
+                }
+                if period_to.is_some() {
+                    conds.push(format!("c.period_month <= ${idx}"));
+                }
+                let where_sql = conds.join(" AND ");
+                let agg_sql = format!(
                     r#"
                     SELECT
                       COUNT(DISTINCT ((c.lat_idx::bigint << 32) | (c.lon_idx::bigint & 4294967295))) AS total_cells,
@@ -398,26 +452,38 @@ impl Store {
                       COUNT(DISTINCT c.source_id) AS active_sources
                     FROM signal_cells c
                     JOIN sources s ON s.id = c.source_id
-                    WHERE s.status = 'active'
-                    "#,
-                )
-                .fetch_one(pool)
-                .await?;
+                    WHERE {where_sql}
+                    "#
+                );
+                let mut q_agg = sqlx::query(&agg_sql);
+                if let Some(f) = period_from {
+                    q_agg = q_agg.bind(f);
+                }
+                if let Some(t) = period_to {
+                    q_agg = q_agg.bind(t);
+                }
+                let agg = q_agg.fetch_one(pool).await?;
                 let reg: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sources WHERE status = 'active'")
                     .fetch_one(pool)
                     .await?;
-                let carrier_rows = sqlx::query(
+                let carrier_sql = format!(
                     r#"
                     SELECT c.carrier, COALESCE(SUM(c.sample_count), 0)::BIGINT AS cnt
                     FROM signal_cells c
                     JOIN sources s ON s.id = c.source_id
-                    WHERE s.status = 'active'
+                    WHERE {where_sql}
                     GROUP BY c.carrier
                     ORDER BY cnt DESC, c.carrier ASC
-                    "#,
-                )
-                .fetch_all(pool)
-                .await?;
+                    "#
+                );
+                let mut q_car = sqlx::query(&carrier_sql);
+                if let Some(f) = period_from {
+                    q_car = q_car.bind(f);
+                }
+                if let Some(t) = period_to {
+                    q_car = q_car.bind(t);
+                }
+                let carrier_rows = q_car.fetch_all(pool).await?;
                 let mut list = Vec::with_capacity(carrier_rows.len());
                 for r in carrier_rows {
                     list.push((r.get::<String, _>("carrier"), r.get::<i64, _>("cnt")));
@@ -436,7 +502,15 @@ impl Store {
                 )
             }
             Self::Sqlite(pool) => {
-                let agg = sqlx::query(
+                let mut conds = vec!["s.status = 'active'".to_string()];
+                if period_from.is_some() {
+                    conds.push("c.period_month >= ?".to_string());
+                }
+                if period_to.is_some() {
+                    conds.push("c.period_month <= ?".to_string());
+                }
+                let where_sql = conds.join(" AND ");
+                let agg_sql = format!(
                     r#"
                     SELECT
                       COUNT(DISTINCT (c.lat_idx || ':' || c.lon_idx)) AS total_cells,
@@ -449,26 +523,38 @@ impl Store {
                       COUNT(DISTINCT c.source_id) AS active_sources
                     FROM signal_cells c
                     JOIN sources s ON s.id = c.source_id
-                    WHERE s.status = 'active'
-                    "#,
-                )
-                .fetch_one(pool)
-                .await?;
+                    WHERE {where_sql}
+                    "#
+                );
+                let mut q_agg = sqlx::query(&agg_sql);
+                if let Some(f) = period_from {
+                    q_agg = q_agg.bind(f);
+                }
+                if let Some(t) = period_to {
+                    q_agg = q_agg.bind(t);
+                }
+                let agg = q_agg.fetch_one(pool).await?;
                 let reg: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sources WHERE status = 'active'")
                     .fetch_one(pool)
                     .await?;
-                let carrier_rows = sqlx::query(
+                let carrier_sql = format!(
                     r#"
                     SELECT c.carrier, COALESCE(SUM(c.sample_count), 0) AS cnt
                     FROM signal_cells c
                     JOIN sources s ON s.id = c.source_id
-                    WHERE s.status = 'active'
+                    WHERE {where_sql}
                     GROUP BY c.carrier
                     ORDER BY cnt DESC, c.carrier ASC
-                    "#,
-                )
-                .fetch_all(pool)
-                .await?;
+                    "#
+                );
+                let mut q_car = sqlx::query(&carrier_sql);
+                if let Some(f) = period_from {
+                    q_car = q_car.bind(f);
+                }
+                if let Some(t) = period_to {
+                    q_car = q_car.bind(t);
+                }
+                let carrier_rows = q_car.fetch_all(pool).await?;
                 let mut list = Vec::with_capacity(carrier_rows.len());
                 for r in carrier_rows {
                     list.push((r.get::<String, _>("carrier"), r.get::<i64, _>("cnt")));
@@ -1263,7 +1349,7 @@ pub(super) async fn seed_omb_issuers(store: &Store, seeds: &SeedConfig) -> Resul
 }
 
 pub(super) fn merge_signal_deltas(deltas: &[SignalCellDelta], divisor: Option<i32>) -> Vec<SignalCellDelta> {
-    let mut map: std::collections::HashMap<(i32, i32, String), SignalCellDelta> =
+    let mut map: std::collections::HashMap<(i32, i32, String, String), SignalCellDelta> =
         std::collections::HashMap::with_capacity(deltas.len());
     for d in deltas {
         let (lat_idx, lon_idx) = match divisor {
@@ -1273,7 +1359,7 @@ pub(super) fn merge_signal_deltas(deltas: &[SignalCellDelta], divisor: Option<i3
             ),
             None => (d.lat_idx, d.lon_idx),
         };
-        let key = (lat_idx, lon_idx, d.carrier.clone());
+        let key = (lat_idx, lon_idx, d.carrier.clone(), d.period_month.clone());
         if let Some(existing) = map.get_mut(&key) {
             existing.merge_from(d);
         } else {

@@ -520,8 +520,8 @@ pub fn render_signal_hub_page(
       <h1>Open Mountain Signal (OMS)</h1>
       <p class="lead">{lead}</p>
       <div class="actions">
-        <a class="btn btn-primary" href="/api/v1/signal.geojson?download=1">GeoJSON</a>
-        <a class="btn" href="/api/v1/signal.ndjson?download=1">NDJSON</a>
+        <a id="dl-geojson" class="btn btn-primary" href="/api/v1/signal.geojson?download=1&amp;period=3y">GeoJSON</a>
+        <a id="dl-ndjson" class="btn" href="/api/v1/signal.ndjson?download=1&amp;period=3y">NDJSON</a>
         <a class="text-link" href="/signal/spec{q}">{spec_link} →</a>
         <a class="text-link" href="{gh}/tree/main/packages/oms-expo-signal" target="_blank" rel="noopener noreferrer">{sdk_link} ↗</a>
       </div>
@@ -549,6 +549,21 @@ pub fn render_signal_hub_page(
           <button type="button" class="chip" data-region="north-america">{r_na}</button>
           <button type="button" class="chip" data-region="himalaya">{r_him}</button>
           <button type="button" class="chip" data-region="oceania">{r_oc}</button>
+        </div>
+      </div>
+      <div class="map-toolbar">
+        <div class="chips" role="group" aria-label="Observation period">
+          <button type="button" class="chip active" data-period="3y">{p_3y}</button>
+          <button type="button" class="chip" data-period="1y">{p_1y}</button>
+          <button type="button" class="chip" data-period="2y">{p_2y}</button>
+          <button type="button" class="chip" data-period="5y">{p_5y}</button>
+          <button type="button" class="chip" data-period="all">{p_all}</button>
+          <button type="button" class="chip" data-period="custom">{p_custom}</button>
+        </div>
+        <div id="period-custom-wrap" class="period-custom-wrap" style="display:none;">
+          <input type="month" id="period-from" class="map-month" aria-label="{p_from_lbl}" />
+          <span class="muted">–</span>
+          <input type="month" id="period-to" class="map-month" aria-label="{p_to_lbl}" />
         </div>
       </div>
       <div class="map-toolbar">
@@ -731,6 +746,14 @@ curl "{ndjson_url}?bbox=7.5,45.9,8.1,46.2&amp;stream=1"</code></pre>
         net_ltem = tx(locale, "IoT (LTE-M)", "IoT (LTE-M)"),
         bm_topo = tx(locale, "地形・登山道", "Topo & Trails"),
         bm_std = tx(locale, "標準", "Standard"),
+        p_3y = tx(locale, "直近3年", "Last 3y"),
+        p_1y = tx(locale, "直近1年", "1y"),
+        p_2y = tx(locale, "直近2年", "2y"),
+        p_5y = tx(locale, "直近5年", "5y"),
+        p_all = tx(locale, "全期間", "All"),
+        p_custom = tx(locale, "期間指定", "Custom"),
+        p_from_lbl = tx(locale, "開始年月", "Start month"),
+        p_to_lbl = tx(locale, "終了年月", "End month"),
         all_radios = tx(locale, "すべての方式", "All radios"),
         net_note = tx(
             locale,

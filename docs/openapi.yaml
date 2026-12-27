@@ -70,6 +70,18 @@ paths:
         - name: radio
           in: query
           schema: { type: string, default: all, enum: [all, 5g, lte, ltem, 3g] }
+        - name: period
+          in: query
+          description: Preset observation period window (ignored if from/to is supplied)
+          schema: { type: string, default: all, enum: [all, 5y, 3y, 2y, 1y] }
+        - name: from
+          in: query
+          description: Inclusive start month (YYYY-MM)
+          schema: { type: string, pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$" }
+        - name: to
+          in: query
+          description: Inclusive end month (YYYY-MM)
+          schema: { type: string, pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$" }
         - name: minSamples
           in: query
           schema: { type: integer, minimum: 1, maximum: 1000, default: 1 }
@@ -115,6 +127,18 @@ paths:
         - name: radio
           in: query
           schema: { type: string, default: all, enum: [all, 5g, lte, ltem, 3g] }
+        - name: period
+          in: query
+          description: Preset observation period window (ignored if from/to is supplied)
+          schema: { type: string, default: all, enum: [all, 5y, 3y, 2y, 1y] }
+        - name: from
+          in: query
+          description: Inclusive start month (YYYY-MM)
+          schema: { type: string, pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$" }
+        - name: to
+          in: query
+          description: Inclusive end month (YYYY-MM)
+          schema: { type: string, pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$" }
         - name: minSamples
           in: query
           schema: { type: integer, minimum: 1, maximum: 1000, default: 1 }
@@ -211,6 +235,15 @@ paths:
         - name: carrier
           in: query
           schema: { type: string, default: all }
+        - name: period
+          in: query
+          schema: { type: string, default: all, enum: [all, 5y, 3y, 2y, 1y] }
+        - name: from
+          in: query
+          schema: { type: string, pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$" }
+        - name: to
+          in: query
+          schema: { type: string, pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$" }
         - name: bbox
           in: query
           description: minLon,minLat,maxLon,maxLat
@@ -242,6 +275,15 @@ paths:
         - name: carrier
           in: query
           schema: { type: string, default: all }
+        - name: period
+          in: query
+          schema: { type: string, default: all, enum: [all, 5y, 3y, 2y, 1y] }
+        - name: from
+          in: query
+          schema: { type: string, pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$" }
+        - name: to
+          in: query
+          schema: { type: string, pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$" }
         - name: bbox
           in: query
           schema: { type: string }

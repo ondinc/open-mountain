@@ -30,15 +30,41 @@
   var currentCarrier = 'all';
   var currentNetwork = 'all';
   var currentRadio = 'all';
+  var currentPeriod = '3y';
+  var customFrom = '';
+  var customTo = '';
   var currentBasemap = 'topo';
   var activeProjection = 'globe';
   var tileRevision = 0;
   var clickSeq = 0;
 
+  function formatYearMonth(date) {
+    return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0');
+  }
+
+  function periodQueryParams() {
+    if (currentPeriod === 'custom') {
+      var parts = [];
+      if (/^\d{4}-\d{2}$/.test(customFrom)) parts.push('from=' + encodeURIComponent(customFrom));
+      if (/^\d{4}-\d{2}$/.test(customTo)) parts.push('to=' + encodeURIComponent(customTo));
+      return parts.length ? '&' + parts.join('&') : '';
+    }
+    return currentPeriod && currentPeriod !== 'all' ? '&period=' + encodeURIComponent(currentPeriod) : '&period=all';
+  }
+
+  function syncDownloadLinks() {
+    var pq = periodQueryParams();
+    var geo = document.getElementById('dl-geojson');
+    var ndj = document.getElementById('dl-ndjson');
+    if (geo) geo.setAttribute('href', '/api/v1/signal.geojson?download=1' + pq);
+    if (ndj) ndj.setAttribute('href', '/api/v1/signal.ndjson?download=1' + pq);
+  }
+
   function omsPngTileUrl() {
     var qs = '?s=6&carrier=' + encodeURIComponent(currentCarrier)
       + '&network=' + encodeURIComponent(currentNetwork)
       + '&radio=' + encodeURIComponent(currentRadio)
+      + periodQueryParams()
       + (tileRevision > 0 ? '&v=' + tileRevision : '');
     return window.location.origin + '/api/v1/oms/tiles/{z}/{x}/{y}.png' + qs;
   }
@@ -414,11 +440,13 @@
   async function refreshStats() {
     var cc = document.getElementById('map-cell-count');
     var sc = document.getElementById('map-sample-count');
+    var pq = periodQueryParams();
     if (currentRadio !== 'all' && currentRadio !== 'ltem') {
       try {
         var qs = '?carrier=' + encodeURIComponent(currentCarrier)
           + '&network=' + encodeURIComponent(currentNetwork)
           + '&radio=' + encodeURIComponent(currentRadio)
+          + pq
           + '&limit=10000';
         var r = await fetch('/api/v1/signal.geojson' + qs);
         if (!r.ok) return;
@@ -432,7 +460,7 @@
       return;
     }
     try {
-      var res = await fetch('/api/v1/stats');
+      var res = await fetch('/api/v1/stats?' + pq.slice(1));
       if (!res.ok) return;
       var s = await res.json();
       var cells = s.totalCells || 0;
@@ -553,6 +581,7 @@
         + '&carrier=' + encodeURIComponent(currentCarrier)
         + '&network=' + encodeURIComponent(currentNetwork)
         + '&radio=' + encodeURIComponent(currentRadio)
+        + periodQueryParams()
         + '&limit=25';
       var res = await fetch(url);
       if (!res.ok || seq !== clickSeq) return;
@@ -654,6 +683,50 @@
     currentCarrier = this.value || 'all';
     loadViewportTiles();
   });
+
+  var periodCustomWrap = document.getElementById('period-custom-wrap');
+  var periodFromEl = document.getElementById('period-from');
+  var periodToEl = document.getElementById('period-to');
+  document.querySelectorAll('.chip[data-period]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      currentPeriod = btn.getAttribute('data-period') || '3y';
+      document.querySelectorAll('.chip[data-period]').forEach(function (b) {
+        b.classList.toggle('active', b === btn);
+      });
+      if (currentPeriod === 'custom') {
+        if (periodCustomWrap) periodCustomWrap.style.display = 'flex';
+        if (periodFromEl && !periodFromEl.value) {
+          var d = new Date();
+          d.setMonth(d.getMonth() - 35);
+          periodFromEl.value = formatYearMonth(d);
+          customFrom = periodFromEl.value;
+        }
+        if (periodToEl && !periodToEl.value) {
+          periodToEl.value = formatYearMonth(new Date());
+          customTo = periodToEl.value;
+        }
+      } else if (periodCustomWrap) {
+        periodCustomWrap.style.display = 'none';
+      }
+      syncDownloadLinks();
+      loadViewportTiles();
+    });
+  });
+  periodFromEl?.addEventListener('change', function () {
+    customFrom = this.value || '';
+    if (currentPeriod === 'custom') {
+      syncDownloadLinks();
+      loadViewportTiles();
+    }
+  });
+  periodToEl?.addEventListener('change', function () {
+    customTo = this.value || '';
+    if (currentPeriod === 'custom') {
+      syncDownloadLinks();
+      loadViewportTiles();
+    }
+  });
+  syncDownloadLinks();
 
   var spotCarrierSel = document.getElementById('spot-carrier');
   var spotCarrierCustomWrap = document.getElementById('spot-carrier-custom-wrap');

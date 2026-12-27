@@ -6,7 +6,7 @@ use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use chrono::Utc;
 use serde::Deserialize;
@@ -26,10 +26,10 @@ use crate::omb::{
 use crate::oms::{
     aggregate_raw_samples, build_geojson_from_rows, feature_to_ndjson_line, fetch_federation_feed,
     generate_api_key, normalize_carrier, normalize_carrier_filter, normalize_network_filter,
-    normalize_radio, normalize_radio_filter, normalize_source_id, parse_bbox, sha256_hex,
-    timing_safe_equal_hex, validate_cell_deltas, ContributorSummary, HubStats, QueryFilters,
-    SignalCellDeltaInput, SignalSampleInput, DEFAULT_TRIM_RADIUS_M, OMS_GRID_DEGREES, OMS_LICENSE,
-    OMS_SPEC_VERSION,
+    normalize_radio, normalize_radio_filter, normalize_source_id, parse_bbox, resolve_period_range,
+    sha256_hex, timing_safe_equal_hex, validate_cell_deltas, ContributorSummary, HubStats,
+    QueryFilters, SignalCellDeltaInput, SignalSampleInput, DEFAULT_TRIM_RADIUS_M, OMS_GRID_DEGREES,
+    OMS_LICENSE, OMS_SPEC_VERSION,
 };
 use crate::store::Store;
 use crate::tile_png::{encode_oms_png, tile_margin_degrees};
@@ -78,6 +78,14 @@ pub struct StatsSnapshot {
 }
 
 #[derive(Clone)]
+pub struct PeriodStatsSnapshot {
+    pub cache_version: u64,
+    pub period_tag: String,
+    pub fetched_at: Instant,
+    pub stats: HubStats,
+}
+
+#[derive(Clone)]
 pub struct AppState {
     pub store: Store,
     pub cache: SnapshotCache,
@@ -88,6 +96,8 @@ pub struct AppState {
     pub omb_sandbox_limiter: MemoryRateLimiter,
     pub stats_snapshot: Arc<RwLock<Option<StatsSnapshot>>>,
     pub stats_refreshing: Arc<AtomicBool>,
+    pub stats_3y_snapshot: Arc<RwLock<Option<PeriodStatsSnapshot>>>,
+    pub stats_3y_refreshing: Arc<AtomicBool>,
     pub admin_token: Option<String>,
     pub public_base_url: Option<String>,
     pub github_repo_url: String,
@@ -117,6 +127,8 @@ impl AppState {
             ),
             stats_snapshot: Arc::new(RwLock::new(None)),
             stats_refreshing: Arc::new(AtomicBool::new(false)),
+            stats_3y_snapshot: Arc::new(RwLock::new(None)),
+            stats_3y_refreshing: Arc::new(AtomicBool::new(false)),
             admin_token: config.admin_token.filter(|s| !s.trim().is_empty()),
             public_base_url: config
                 .public_base_url
@@ -183,15 +195,85 @@ impl AppState {
         Ok((stats, contributors))
     }
 
+    pub async fn get_default_3y_stats(&self) -> Result<HubStats, crate::store::StoreError> {
+        let (pf, pt, ptag) = resolve_period_range(Some("3y"), None, None);
+        let current_ver = self.cache.version();
+        {
+            let guard = self.stats_3y_snapshot.read().await;
+            if let Some(snap) = guard.as_ref() {
+                let fresh = snap.cache_version == current_ver
+                    && snap.period_tag == ptag
+                    && snap.fetched_at.elapsed() < Duration::from_secs(60);
+                if fresh {
+                    return Ok(snap.stats.clone());
+                }
+                if snap.period_tag == ptag && snap.stats.total_cells >= 10_000 {
+                    if self
+                        .stats_3y_refreshing
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok()
+                    {
+                        let state = self.clone();
+                        let pf_bg = pf.clone();
+                        let pt_bg = pt.clone();
+                        let ptag_bg = ptag.clone();
+                        tokio::spawn(async move {
+                            let ver = state.cache.version();
+                            if let Ok(stats) = state
+                                .store
+                                .get_hub_stats_for_period(pf_bg.as_deref(), pt_bg.as_deref())
+                                .await
+                            {
+                                let mut w = state.stats_3y_snapshot.write().await;
+                                *w = Some(PeriodStatsSnapshot {
+                                    cache_version: ver,
+                                    period_tag: ptag_bg,
+                                    fetched_at: Instant::now(),
+                                    stats,
+                                });
+                            }
+                            state.stats_3y_refreshing.store(false, Ordering::Release);
+                        });
+                    }
+                    return Ok(snap.stats.clone());
+                }
+            }
+        }
+        let stats = self
+            .store
+            .get_hub_stats_for_period(pf.as_deref(), pt.as_deref())
+            .await?;
+        let mut w = self.stats_3y_snapshot.write().await;
+        *w = Some(PeriodStatsSnapshot {
+            cache_version: current_ver,
+            period_tag: ptag,
+            fetched_at: Instant::now(),
+            stats: stats.clone(),
+        });
+        Ok(stats)
+    }
+
     pub async fn warm_caches(&self) {
         let base_url = self
             .public_base_url
             .as_deref()
             .unwrap_or("https://openmountain.org");
         if let Ok((stats, contributors)) = self.get_stats_and_contributors().await {
+            let stats_3y = self
+                .get_default_3y_stats()
+                .await
+                .unwrap_or_else(|_| stats.clone());
             if let Ok(stats_json) = serde_json::to_string(&stats) {
                 self.cache
                     .set("stats", stats_json, "application/json; charset=utf-8");
+            }
+            if let Ok(stats_3y_json) = serde_json::to_string(&stats_3y) {
+                let (_, _, ptag_3y) = resolve_period_range(Some("3y"), None, None);
+                self.cache.set(
+                    &format!("stats:{ptag_3y}"),
+                    stats_3y_json,
+                    "application/json; charset=utf-8",
+                );
             }
             let contrib_json = json!({
                 "specVersion": OMS_SPEC_VERSION,
@@ -214,7 +296,7 @@ impl AppState {
                         locale,
                         base_url,
                         &self.github_repo_url,
-                        &stats,
+                        &stats_3y,
                         &contributors,
                     ),
                     "text/html; charset=utf-8",
@@ -332,6 +414,10 @@ pub fn build_router(state: AppState) -> Router {
         // Admin APIs
         .route("/api/v1/admin/sources", post(api_admin_sources))
         .route("/api/v1/admin/sources/{id}", patch(api_admin_patch_source))
+        .route(
+            "/api/v1/admin/sources/{id}/cells",
+            delete(api_admin_clear_source_cells),
+        )
         .route(
             "/api/v1/admin/federation/sync",
             post(api_admin_federation_sync),
@@ -697,7 +783,10 @@ async fn page_signal(
     let cache_key = format!("html:signal:{}:{base_url}", locale.code());
     const CC: &str = "public, max-age=30, s-maxage=120, stale-while-revalidate=600";
     if state.cache.get(&cache_key).is_none() {
-        let (stats, contributors) = match state.get_stats_and_contributors().await {
+        let ((stats, contributors), stats_3y) = match tokio::try_join!(
+            state.get_stats_and_contributors(),
+            state.get_default_3y_stats()
+        ) {
             Ok(v) => v,
             Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
         };
@@ -705,9 +794,10 @@ async fn page_signal(
             locale,
             &base_url,
             &state.github_repo_url,
-            &stats,
+            &stats_3y,
             &contributors,
         );
+        let _ = stats;
         return serve_cached(
             &state,
             &headers,
@@ -912,6 +1002,9 @@ struct SignalQuery {
     carrier: Option<String>,
     network: Option<String>,
     radio: Option<String>,
+    period: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
     bbox: Option<String>,
     #[serde(rename = "minSamples")]
     min_samples: Option<i64>,
@@ -929,12 +1022,14 @@ async fn api_signal_geojson(
     let carrier = normalize_carrier_filter(q.carrier.as_deref());
     let network = normalize_network_filter(q.network.as_deref());
     let radio = normalize_radio_filter(q.radio.as_deref());
+    let (period_from, period_to, period_key) =
+        resolve_period_range(q.period.as_deref(), q.from.as_deref(), q.to.as_deref());
     let bbox_str = q.bbox.clone().unwrap_or_default();
     let min_samples = q.min_samples.unwrap_or(1).clamp(1, 1000);
     let source = normalize_source_id(q.source.as_deref());
     let limit = q.limit.unwrap_or(10_000).clamp(1, 50_000);
     let cache_key = format!(
-        "geojson:{carrier}:{network}:{radio}:{bbox_str}:{min_samples}:{}:{limit}",
+        "geojson:{carrier}:{network}:{radio}:{period_key}:{bbox_str}:{min_samples}:{}:{limit}",
         source.as_deref().unwrap_or("")
     );
 
@@ -943,6 +1038,8 @@ async fn api_signal_geojson(
             carrier: carrier.clone(),
             network: network.clone(),
             radio: radio.clone(),
+            period_from,
+            period_to,
             bbox: parse_bbox(q.bbox.as_deref()),
             min_samples,
             source,
@@ -996,6 +1093,8 @@ async fn api_signal_ndjson(
     let carrier = normalize_carrier_filter(q.carrier.as_deref());
     let network = normalize_network_filter(q.network.as_deref());
     let radio = normalize_radio_filter(q.radio.as_deref());
+    let (period_from, period_to, period_key) =
+        resolve_period_range(q.period.as_deref(), q.from.as_deref(), q.to.as_deref());
     let bbox_str = q.bbox.clone().unwrap_or_default();
     let min_samples = q.min_samples.unwrap_or(1).clamp(1, 1000);
     let source = normalize_source_id(q.source.as_deref());
@@ -1007,6 +1106,8 @@ async fn api_signal_ndjson(
             carrier: carrier.clone(),
             network: network.clone(),
             radio: radio.clone(),
+            period_from,
+            period_to,
             bbox: parse_bbox(q.bbox.as_deref()),
             min_samples,
             source,
@@ -1043,7 +1144,7 @@ async fn api_signal_ndjson(
     }
 
     let cache_key = format!(
-        "ndjson:{carrier}:{network}:{radio}:{bbox_str}:{min_samples}:{}:{limit}",
+        "ndjson:{carrier}:{network}:{radio}:{period_key}:{bbox_str}:{min_samples}:{}:{limit}",
         source.as_deref().unwrap_or("")
     );
     let disp = if q.download.as_deref() == Some("1") {
@@ -1057,6 +1158,8 @@ async fn api_signal_ndjson(
             carrier: carrier.clone(),
             network: network.clone(),
             radio: radio.clone(),
+            period_from,
+            period_to,
             bbox: parse_bbox(q.bbox.as_deref()),
             min_samples,
             source,
@@ -1101,6 +1204,9 @@ struct TileQuery {
     carrier: Option<String>,
     network: Option<String>,
     radio: Option<String>,
+    period: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
     #[serde(rename = "minSamples")]
     min_samples: Option<i64>,
     limit: Option<i64>,
@@ -1137,6 +1243,8 @@ async fn api_signal_tile(
     let carrier = normalize_carrier_filter(q.carrier.as_deref());
     let network = normalize_network_filter(q.network.as_deref());
     let radio = normalize_radio_filter(q.radio.as_deref());
+    let (period_from, period_to, period_key) =
+        resolve_period_range(q.period.as_deref(), q.from.as_deref(), q.to.as_deref());
     let min_samples = q.min_samples.unwrap_or(1).clamp(1, 1000);
     let default_limit = if is_png {
         25_000
@@ -1161,13 +1269,24 @@ async fn api_signal_tile(
         "public, max-age=120, s-maxage=300, stale-while-revalidate=900"
     };
     let empty_as_204 = is_png || is_mvt;
-    let cache_key = format!("tile:{z}:{x}:{y}:{fmt}:{carrier}:{network}:{radio}:{min_samples}:{limit}");
+    let cache_key = format!("tile:{z}:{x}:{y}:{fmt}:{carrier}:{network}:{radio}:{period_key}:{min_samples}:{limit}");
 
     if state.cache.get(&cache_key).is_none() {
         let margin_deg = if is_png { tile_margin_degrees(z) } else { 0.0 };
         let fetched = match state
             .store
-            .query_tile_cells(z, x, y, &carrier, &network, &radio, limit, margin_deg)
+            .query_tile_cells(
+                z,
+                x,
+                y,
+                &carrier,
+                &network,
+                &radio,
+                period_from,
+                period_to,
+                limit,
+                margin_deg,
+            )
             .await
         {
             Ok(Some(v)) => v,
@@ -1246,17 +1365,67 @@ async fn api_signal_tile(
     )
 }
 
-async fn api_stats(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if state.cache.get("stats").is_none() {
-        let (stats, _) = match state.get_stats_and_contributors().await {
-            Ok(v) => v,
-            Err(e) => return json_with_oms(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() })),
+#[derive(Deserialize)]
+struct StatsQuery {
+    period: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+}
+
+async fn api_stats(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<StatsQuery>,
+) -> Response {
+    let (period_from, period_to, period_key) =
+        resolve_period_range(q.period.as_deref(), q.from.as_deref(), q.to.as_deref());
+    let (_, _, default_3y_key) = resolve_period_range(Some("3y"), None, None);
+    let cache_key = if period_key == "all" {
+        "stats".to_string()
+    } else {
+        format!("stats:{period_key}")
+    };
+    if state.cache.get(&cache_key).is_none() {
+        let stats = if period_key == "all" {
+            match state.get_stats_and_contributors().await {
+                Ok((s, _)) => s,
+                Err(e) => {
+                    return json_with_oms(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({ "error": e.to_string() }),
+                    )
+                }
+            }
+        } else if period_key == default_3y_key {
+            match state.get_default_3y_stats().await {
+                Ok(s) => s,
+                Err(e) => {
+                    return json_with_oms(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({ "error": e.to_string() }),
+                    )
+                }
+            }
+        } else {
+            match state
+                .store
+                .get_hub_stats_for_period(period_from.as_deref(), period_to.as_deref())
+                .await
+            {
+                Ok(s) => s,
+                Err(e) => {
+                    return json_with_oms(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({ "error": e.to_string() }),
+                    )
+                }
+            }
         };
         let body = serde_json::to_string(&stats).unwrap_or_default();
         return serve_cached(
             &state,
             &headers,
-            "stats",
+            &cache_key,
             "application/json; charset=utf-8",
             "public, max-age=30, s-maxage=120, stale-while-revalidate=300",
             None,
@@ -1267,7 +1436,7 @@ async fn api_stats(State(state): State<AppState>, headers: HeaderMap) -> Respons
     serve_cached(
         &state,
         &headers,
-        "stats",
+        &cache_key,
         "application/json; charset=utf-8",
         "public, max-age=30, s-maxage=120, stale-while-revalidate=300",
         None,
@@ -2074,6 +2243,34 @@ async fn api_admin_patch_source(
             json_with_oms(StatusCode::OK, json!({ "ok": true, "id": id, "status": status }))
         }
         Ok(false) => json_with_oms(StatusCode::NOT_FOUND, json!({ "error": "Source not found" })),
+        Err(e) => json_with_oms(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() })),
+    }
+}
+
+async fn api_admin_clear_source_cells(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(raw_id): Path<String>,
+) -> Response {
+    if let Err(resp) = check_admin_auth(&headers, &state) {
+        return resp;
+    }
+    let Some(id) = normalize_source_id(Some(&raw_id)) else {
+        return json_with_oms(StatusCode::BAD_REQUEST, json!({ "error": "Invalid source id" }));
+    };
+    if !state.store.source_exists(&id).await.unwrap_or(false) {
+        return json_with_oms(StatusCode::NOT_FOUND, json!({ "error": "Source not found" }));
+    }
+    match state.store.clear_source_cells(&id).await {
+        Ok(deleted) => {
+            *state.stats_snapshot.write().await = None;
+            *state.stats_3y_snapshot.write().await = None;
+            state.cache.invalidate_all();
+            json_with_oms(
+                StatusCode::OK,
+                json!({ "ok": true, "id": id, "deletedCells": deleted }),
+            )
+        }
         Err(e) => json_with_oms(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() })),
     }
 }

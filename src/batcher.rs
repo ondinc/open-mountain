@@ -7,6 +7,8 @@ use crate::omb::{OmbIngestResult, ValidatedOmbSighting};
 use crate::oms::SignalCellDelta;
 use crate::store::Store;
 
+type CellBucketKey = (i32, i32, String, String);
+
 struct OmsWriteJob {
     source_id: String,
     deltas: Vec<SignalCellDelta>,
@@ -35,15 +37,15 @@ impl OmsWriteBatcher {
                     }
                 }
 
-                // Coalesce duplicate (source_id, lat_idx, lon_idx, carrier) deltas across concurrent requests.
-                let mut by_source: HashMap<String, HashMap<(i32, i32, String), SignalCellDelta>> =
+                // Coalesce duplicate (source_id, lat_idx, lon_idx, carrier, period_month) deltas across concurrent requests.
+                let mut by_source: HashMap<String, HashMap<CellBucketKey, SignalCellDelta>> =
                     HashMap::new();
                 let mut reply_counts: Vec<usize> = Vec::with_capacity(jobs.len());
                 for job in &jobs {
                     reply_counts.push(job.deltas.len());
                     let map = by_source.entry(job.source_id.clone()).or_default();
                     for d in &job.deltas {
-                        let key = (d.lat_idx, d.lon_idx, d.carrier.clone());
+                        let key = (d.lat_idx, d.lon_idx, d.carrier.clone(), d.period_month.clone());
                         map.entry(key)
                             .and_modify(|existing| existing.merge_from(d))
                             .or_insert_with(|| d.clone());
