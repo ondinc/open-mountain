@@ -29,6 +29,7 @@ pub enum StoreError {
 #[derive(Debug, Clone)]
 pub struct SeedConfig {
     pub ibuki_api_key_hash: Option<String>,
+    pub ibuki_ltem_api_key_hash: Option<String>,
     pub ibuki_omb_public_key_b64: Option<String>,
     pub ibuki_omb_api_key_hash: Option<String>,
     pub ibuki_omb_key_id: Option<String>,
@@ -1290,6 +1291,21 @@ async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(), StoreErr
             .execute(pool)
             .await?;
     }
+    if let Some(hash) = seeds
+        .ibuki_ltem_api_key_hash
+        .as_deref()
+        .filter(|s| !s.is_empty())
+    {
+        sqlx::query(
+            "INSERT INTO sources (id, name, kind, website_url, api_key_hash, status, created_at) \
+             VALUES ('ibuki-ltem', 'IBUKI GPS (LTE-M)', 'device', 'https://app.ibuki.run', $1, 'active', $2) \
+             ON CONFLICT (id) DO UPDATE SET api_key_hash = EXCLUDED.api_key_hash",
+        )
+        .bind(hash)
+        .bind(&now_iso)
+        .execute(pool)
+        .await?;
+    }
 
     let store = Store::Postgres(pool.clone());
     seed_omb_issuers(&store, seeds).await
@@ -1451,6 +1467,21 @@ async fn init_sqlite(pool: &SqlitePool, seeds: &SeedConfig) -> Result<(), StoreE
             .bind(hash)
             .execute(pool)
             .await?;
+    }
+    if let Some(hash) = seeds
+        .ibuki_ltem_api_key_hash
+        .as_deref()
+        .filter(|s| !s.is_empty())
+    {
+        sqlx::query(
+            "INSERT INTO sources (id, name, kind, website_url, api_key_hash, status, created_at) \
+             VALUES ('ibuki-ltem', 'IBUKI GPS (LTE-M)', 'device', 'https://app.ibuki.run', ?, 'active', ?) \
+             ON CONFLICT(id) DO UPDATE SET api_key_hash = excluded.api_key_hash",
+        )
+        .bind(hash)
+        .bind(&now_iso)
+        .execute(pool)
+        .await?;
     }
 
     let store = Store::Sqlite(pool.clone());

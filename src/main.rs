@@ -42,6 +42,7 @@ async fn main() {
 
     let seeds = SeedConfig {
         ibuki_api_key_hash: std::env::var("OMS_IBUKI_API_KEY_HASH").ok(),
+        ibuki_ltem_api_key_hash: std::env::var("OMS_IBUKI_LTEM_API_KEY_HASH").ok(),
         ibuki_omb_public_key_b64: std::env::var("OMB_IBUKI_PUBLIC_KEY_B64").ok(),
         ibuki_omb_api_key_hash: std::env::var("OMB_IBUKI_API_KEY_HASH").ok(),
         ibuki_omb_key_id: std::env::var("OMB_IBUKI_KEY_ID").ok(),

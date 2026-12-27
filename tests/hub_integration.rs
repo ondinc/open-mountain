@@ -39,6 +39,7 @@ async fn make_test_app(
 fn empty_seeds() -> SeedConfig {
     SeedConfig {
         ibuki_api_key_hash: None,
+        ibuki_ltem_api_key_hash: None,
         ibuki_omb_public_key_b64: None,
         ibuki_omb_api_key_hash: None,
         ibuki_omb_key_id: None,
@@ -708,6 +709,7 @@ async fn test_global_carriers_and_omb_hub_roundtrip() {
     let ibuki_api_key = "omb_test_ibuki_pull_key_1234567890";
     let (app, _, _) = make_test_app(SeedConfig {
         ibuki_api_key_hash: Some(sha256_hex("oms_ibuki_test")),
+        ibuki_ltem_api_key_hash: None,
         ibuki_omb_public_key_b64: Some(ibuki_pub.clone()),
         ibuki_omb_api_key_hash: Some(sha256_hex(ibuki_api_key)),
         ibuki_omb_key_id: Some("ibuki-k1".to_string()),
@@ -1244,4 +1246,111 @@ async fn test_ltem_separation_and_network_filtering() {
         .await
         .unwrap();
     assert_eq!(res_empty.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn ibuki_ltem_seed_and_key_rotation_preserves_cells() {
+    let key1 = "oms_ibuki_ltem_key_v1_test_00000000";
+    let key2 = "oms_ibuki_ltem_key_v2_test_11111111";
+    let (app, store, _) = make_test_app(SeedConfig {
+        ibuki_ltem_api_key_hash: Some(sha256_hex(key1)),
+        ..empty_seeds()
+    })
+    .await;
+
+    // Ingest an LTE-M cell using key1
+    let ingest_payload = json!({
+        "cells": [{
+            "latIdx": 350221,
+            "lonIdx": 1357964,
+            "carrier": "docomo",
+            "sampleCount": 2,
+            "reachableCount": 2,
+            "offlineCount": 0,
+            "levelSum": 6,
+            "levelCount": 2,
+            "dbmSum": -150,
+            "dbmCount": 2,
+            "radioLtemCount": 2,
+            "lastObservedDate": "2026-12-28"
+        }]
+    });
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/signal/ingest")
+                .header(header::AUTHORIZATION, format!("Bearer {key1}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(ingest_payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = body_json(res).await;
+    assert_eq!(body["sourceId"], "ibuki-ltem");
+    assert_eq!(body["acceptedSamples"], 2);
+
+    // Rotate key in-place via store.init without deleting existing cells
+    store
+        .init(&SeedConfig {
+            ibuki_ltem_api_key_hash: Some(sha256_hex(key2)),
+            ..empty_seeds()
+        })
+        .await
+        .unwrap();
+
+    // Old key rejected
+    let res_old = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/signal/ingest")
+                .header(header::AUTHORIZATION, format!("Bearer {key1}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(ingest_payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_old.status(), StatusCode::UNAUTHORIZED);
+
+    // New key accepted and merges on top of preserved cell (2 + 2 = 4)
+    let res_new = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/signal/ingest")
+                .header(header::AUTHORIZATION, format!("Bearer {key2}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(ingest_payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_new.status(), StatusCode::OK);
+
+    let contrib = body_json(
+        app.oneshot(
+            Request::builder()
+                .uri("/api/v1/contributors")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap(),
+    )
+    .await;
+    let ltem = contrib["contributors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "ibuki-ltem")
+        .expect("ibuki-ltem contributor must exist");
+    assert_eq!(ltem["cellCount"], 1);
+    assert_eq!(ltem["sampleCount"], 4);
 }
