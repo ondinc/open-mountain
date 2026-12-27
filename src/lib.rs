@@ -2,6 +2,7 @@ pub mod app;
 pub mod batcher;
 pub mod cache;
 pub mod carriers;
+pub mod mvt;
 pub mod omb;
 pub mod oms;
 pub mod store;

@@ -467,6 +467,55 @@ p:last-child { margin-bottom: 0; }
   overflow: hidden;
   background: #eef2f6;
 }
+.btn-map-fs {
+  appearance: none;
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.btn-map-fs:hover {
+  border-color: var(--text);
+  background: rgba(127, 127, 127, 0.08);
+}
+body.oms-map-fullscreen {
+  overflow: hidden;
+}
+.map-shell.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: var(--bg);
+  padding: 12px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+}
+.map-shell.is-fullscreen .map-head {
+  margin-bottom: 6px;
+}
+.map-shell.is-fullscreen .map-toolbar {
+  margin-bottom: 8px;
+  gap: 8px 14px;
+}
+.map-shell.is-fullscreen #oms-map {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+.map-shell.is-fullscreen #network-note {
+  margin-top: 6px !important;
+  font-size: 11px;
+  padding: 6px 10px;
+}
 html[data-theme="dark"] #oms-map {
   background: #090b10;
 }

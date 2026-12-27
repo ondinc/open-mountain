@@ -1151,8 +1151,9 @@ async fn test_ltem_separation_and_network_filtering() {
         assert_eq!(r_json["summary"]["totalCells"], expected_cells, "radio={radio}");
     }
 
-    // Verify /signal page renders neutral labels, default all, radio filter, and basemap switcher
+    // Verify /signal page renders neutral labels, default all, radio filter, basemap switcher, and fullscreen button
     let page = app
+        .clone()
         .oneshot(Request::builder().uri("/signal").body(Body::empty()).unwrap())
         .await
         .unwrap();
@@ -1166,4 +1167,36 @@ async fn test_ltem_separation_and_network_filtering() {
     assert!(html.contains("id=\"radio-filter\""));
     assert!(html.contains("data-basemap=\"topo\""));
     assert!(html.contains("maplibre-contour@0.2.0"));
+    assert!(html.contains("id=\"oms-map-shell\""));
+    assert!(html.contains("id=\"map-fullscreen-btn\""));
+
+    // Verify MVT binary tile returns 200 OK for populated tile and 204 for empty ocean tile
+    let res_mvt = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/oms/tiles/13/7186/3244.mvt?network=all")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_mvt.status(), StatusCode::OK);
+    assert_eq!(
+        res_mvt.headers().get("content-type").and_then(|v| v.to_str().ok()),
+        Some("application/vnd.mapbox-vector-tile")
+    );
+    let mvt_bytes = body_bytes(res_mvt).await;
+    assert!(!mvt_bytes.is_empty());
+
+    let res_empty = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/oms/tiles/13/0/0.mvt?network=all")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_empty.status(), StatusCode::NO_CONTENT);
 }

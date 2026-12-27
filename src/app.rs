@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::batcher::{OmbWriteBatcher, OmsWriteBatcher};
 use crate::cache::{client_accepts_gzip, etag_matches, MemoryRateLimiter, SnapshotCache};
+use crate::mvt::encode_oms_tile;
 use crate::omb::{
     decode_sealed_len, is_valid_raw_x25519_key_b64, normalize_eid_hex, normalize_issuer_id,
     round_to_15min_iso, OmbSightingInput, ValidatedOmbSighting, OMB_DEFAULT_TTL_HOURS,
@@ -78,7 +79,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(store: Store, config: AppConfig) -> Self {
-        let cache = SnapshotCache::new(256, Duration::from_secs(60));
+        let cache = SnapshotCache::new(4096, Duration::from_secs(300));
         let oms_batcher = OmsWriteBatcher::spawn(store.clone(), cache.clone());
         let omb_batcher = OmbWriteBatcher::spawn(store.clone());
         Self {
@@ -341,7 +342,8 @@ fn json_with_omb(status: StatusCode, value: Value, cache_control: Option<&'stati
 }
 
 #[allow(clippy::too_many_arguments)]
-fn serve_cached(
+#[allow(clippy::too_many_arguments)]
+fn serve_cached_bytes(
     state: &AppState,
     req_headers: &HeaderMap,
     cache_key: &str,
@@ -349,12 +351,31 @@ fn serve_cached(
     cache_control: &'static str,
     content_disposition: Option<&'static str>,
     extra_header: Option<(&'static str, String)>,
-    body_text: impl FnOnce() -> String,
+    empty_as_204: bool,
+    body_fn: impl FnOnce() -> Vec<u8>,
 ) -> Response {
     let (entry, hit) = match state.cache.get(cache_key) {
         Some(e) => (e, true),
-        None => (state.cache.set(cache_key, body_text(), content_type), false),
+        None => (state.cache.set_bytes(cache_key, body_fn(), content_type), false),
     };
+
+    if empty_as_204 && entry.body.is_empty() {
+        let mut r = StatusCode::NO_CONTENT.into_response();
+        let h = r.headers_mut();
+        attach_open_data_cors(h);
+        h.insert(
+            header::ACCESS_CONTROL_EXPOSE_HEADERS,
+            HeaderValue::from_static("ETag, X-OMS-Spec-Version, X-OMS-License, X-OMS-Cache, X-OMS-Tile-Zoom"),
+        );
+        h.insert("x-oms-cache", HeaderValue::from_static(if hit { "HIT" } else { "MISS" }));
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache_control));
+        if let Some((k, v)) = extra_header {
+            if let Ok(hv) = HeaderValue::from_str(&v) {
+                h.insert(k, hv);
+            }
+        }
+        return r;
+    }
 
     let mut res = if etag_matches(req_headers, &entry.etag) {
         StatusCode::NOT_MODIFIED.into_response()
@@ -393,6 +414,30 @@ fn serve_cached(
         }
     }
     res
+}
+
+#[allow(clippy::too_many_arguments)]
+fn serve_cached(
+    state: &AppState,
+    req_headers: &HeaderMap,
+    cache_key: &str,
+    content_type: &'static str,
+    cache_control: &'static str,
+    content_disposition: Option<&'static str>,
+    extra_header: Option<(&'static str, String)>,
+    body_text: impl FnOnce() -> String,
+) -> Response {
+    serve_cached_bytes(
+        state,
+        req_headers,
+        cache_key,
+        content_type,
+        cache_control,
+        content_disposition,
+        extra_header,
+        false,
+        || body_text().into_bytes(),
+    )
 }
 
 fn check_admin_auth(headers: &HeaderMap, state: &AppState) -> Result<(), Response> {
@@ -772,29 +817,42 @@ async fn api_signal_tile(
     Path((z, x, y_fmt)): Path<(u8, u32, String)>,
     Query(q): Query<TileQuery>,
 ) -> Response {
-    let (y_str, is_json) = if let Some(s) = y_fmt.strip_suffix(".geojson") {
-        (s, false)
+    let (y_str, fmt) = if let Some(s) = y_fmt.strip_suffix(".mvt") {
+        (s, "mvt")
+    } else if let Some(s) = y_fmt.strip_suffix(".pbf") {
+        (s, "mvt")
+    } else if let Some(s) = y_fmt.strip_suffix(".geojson") {
+        (s, "geojson")
     } else if let Some(s) = y_fmt.strip_suffix(".json") {
-        (s, true)
+        (s, "json")
     } else {
         return json_with_oms(
             StatusCode::BAD_REQUEST,
-            json!({ "error": "Tile extension must be .geojson or .json" }),
+            json!({ "error": "Tile extension must be .mvt, .pbf, .geojson, or .json" }),
         );
     };
     let Ok(y) = y_str.parse::<u32>() else {
         return json_with_oms(StatusCode::BAD_REQUEST, json!({ "error": "Invalid tile y" }));
     };
+    let is_mvt = fmt == "mvt";
+    let is_json = fmt == "json";
     let carrier = normalize_carrier_filter(q.carrier.as_deref());
     let network = normalize_network_filter(q.network.as_deref());
     let radio = normalize_radio_filter(q.radio.as_deref());
     let min_samples = q.min_samples.unwrap_or(1).clamp(1, 1000);
-    let limit = q.limit.unwrap_or(5_000).clamp(1, 20_000);
-    let fmt = if is_json { "json" } else { "geojson" };
-    let content_type = if is_json {
+    let default_limit = if is_mvt { 8_000 } else { 5_000 };
+    let limit = q.limit.unwrap_or(default_limit).clamp(1, 20_000);
+    let content_type = if is_mvt {
+        "application/vnd.mapbox-vector-tile"
+    } else if is_json {
         "application/json; charset=utf-8"
     } else {
         "application/geo+json; charset=utf-8"
+    };
+    let cache_control = if is_mvt {
+        "public, max-age=300, s-maxage=1800, stale-while-revalidate=86400"
+    } else {
+        "public, max-age=120, s-maxage=300, stale-while-revalidate=900"
     };
     let cache_key = format!("tile:{z}:{x}:{y}:{fmt}:{carrier}:{network}:{radio}:{min_samples}:{limit}");
 
@@ -816,7 +874,9 @@ async fn api_signal_tile(
         };
         let (grid_deg, rows) = fetched;
         let geo = build_geojson_from_rows(rows, &carrier, min_samples, grid_deg);
-        let body = if is_json {
+        let body_bytes = if is_mvt {
+            encode_oms_tile(z, x, y, &geo.features)
+        } else if is_json {
             let items: Vec<Value> = geo
                 .features
                 .into_iter()
@@ -842,30 +902,33 @@ async fn api_signal_tile(
                 "cells": items,
             })
             .to_string()
+            .into_bytes()
         } else {
-            serde_json::to_string(&geo).unwrap_or_default()
+            serde_json::to_vec(&geo).unwrap_or_default()
         };
-        return serve_cached(
+        return serve_cached_bytes(
             &state,
             &headers,
             &cache_key,
             content_type,
-            "public, max-age=120, s-maxage=300, stale-while-revalidate=900",
+            cache_control,
             None,
             Some(("x-oms-tile-zoom", z.to_string())),
-            || body,
+            is_mvt,
+            || body_bytes,
         );
     }
 
-    serve_cached(
+    serve_cached_bytes(
         &state,
         &headers,
         &cache_key,
         content_type,
-        "public, max-age=120, s-maxage=300, stale-while-revalidate=900",
+        cache_control,
         None,
         Some(("x-oms-tile-zoom", z.to_string())),
-        String::new,
+        is_mvt,
+        Vec::new,
     )
 }
 

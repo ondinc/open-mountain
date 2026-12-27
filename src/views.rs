@@ -527,9 +527,13 @@ pub fn render_signal_hub_page(
     </section>
 
     <section class="band-tight">
+      <div id="oms-map-shell" class="map-shell">
       <div class="map-head">
         <h2 style="margin:0;">{map_h}</h2>
-        <span class="map-meta">CELLS <strong id="map-cell-count" style="color:var(--text);">{cells}</strong> &nbsp;/&nbsp; SAMPLES <strong id="map-sample-count" style="color:var(--text);">{samples}</strong></span>
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+          <span class="map-meta">CELLS <strong id="map-cell-count" style="color:var(--text);">{cells}</strong> &nbsp;/&nbsp; SAMPLES <strong id="map-sample-count" style="color:var(--text);">{samples}</strong></span>
+          <button type="button" id="map-fullscreen-btn" class="btn-map-fs" aria-pressed="false">{fs_open}</button>
+        </div>
       </div>
       <div class="map-toolbar">
         <div class="chips" role="group" aria-label="Network type">
@@ -583,6 +587,7 @@ pub fn render_signal_hub_page(
         <span>{legend_tip}</span>
       </div>
       <div id="network-note" class="note-line warn" style="display:block;margin-top:10px;">{net_note}</div>
+      </div>
     </section>
 
     <section class="band">
@@ -715,6 +720,7 @@ curl "{ndjson_url}?bbox=7.5,45.9,8.1,46.2&amp;stream=1"</code></pre>
         sdk_link = tx(locale, "計測 SDK (Expo)", "Expo SDK"),
         gh = esc(github_repo_url),
         map_h = tx(locale, "統合電波マップ（世界・3D地球儀）", "Combined Signal Map (Global 3D Globe)"),
+        fs_open = tx(locale, "全画面", "Fullscreen"),
         cells = fmt_num(stats.total_cells),
         samples = fmt_num(stats.total_samples),
         net_all = tx(locale, "すべて", "All"),
@@ -777,6 +783,8 @@ curl "{ndjson_url}?bbox=7.5,45.9,8.1,46.2&amp;stream=1"</code></pre>
     let cfg_json = serde_json::json!({
         "carrierLabels": carrier_labels,
         "initialCenter": initial_center,
+        "fsOpenLabel": tx(locale, "全画面", "Fullscreen"),
+        "fsCloseLabel": tx(locale, "閉じる", "Exit"),
     });
     let extra_script = format!("window.__OMS_PAGE_CFG__={cfg_json};{SIGNAL_PAGE_JS}");
 

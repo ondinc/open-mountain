@@ -67,7 +67,10 @@ impl SnapshotCache {
     }
 
     pub fn set(&self, key: &str, body_text: String, content_type: &'static str) -> Arc<CachedEntry> {
-        let body_bytes = body_text.into_bytes();
+        self.set_bytes(key, body_text.into_bytes(), content_type)
+    }
+
+    pub fn set_bytes(&self, key: &str, body_bytes: Vec<u8>, content_type: &'static str) -> Arc<CachedEntry> {
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
         let _ = encoder.write_all(&body_bytes);
         let gzip_bytes = encoder.finish().unwrap_or_default();

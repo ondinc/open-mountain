@@ -186,8 +186,8 @@ impl Store {
         filters: &QueryFilters,
     ) -> Result<Vec<RawCellRow>, StoreError> {
         match self {
-            Self::Postgres(pool) => pg_query_signal_cells(pool, filters, None).await,
-            Self::Sqlite(pool) => sq_query_signal_cells(pool, filters, None).await,
+            Self::Postgres(pool) => pg_query_signal_cells(pool, filters, None, true).await,
+            Self::Sqlite(pool) => sq_query_signal_cells(pool, filters, None, true).await,
         }
     }
 
@@ -218,8 +218,8 @@ impl Store {
             None => (None, OMS_GRID_DEGREES),
         };
         let rows = match self {
-            Self::Postgres(pool) => pg_query_signal_cells(pool, &filters, rollup).await?,
-            Self::Sqlite(pool) => sq_query_signal_cells(pool, &filters, rollup).await?,
+            Self::Postgres(pool) => pg_query_signal_cells(pool, &filters, rollup, false).await?,
+            Self::Sqlite(pool) => sq_query_signal_cells(pool, &filters, rollup, false).await?,
         };
         Ok(Some((grid_degrees, rows)))
     }
@@ -312,11 +312,11 @@ impl Store {
                 let agg = sqlx::query(
                     r#"
                     SELECT
-                      COUNT(DISTINCT (c.lat_idx::text || ':' || c.lon_idx::text)) AS total_cells,
+                      COUNT(DISTINCT ((c.lat_idx::bigint << 32) | (c.lon_idx::bigint & 4294967295))) AS total_cells,
                       COALESCE(SUM(c.sample_count), 0)::BIGINT AS total_samples,
-                      COUNT(DISTINCT CASE WHEN c.radio_ltem_count < c.sample_count THEN (c.lat_idx::text || ':' || c.lon_idx::text) END) AS smartphone_cells,
+                      COUNT(DISTINCT CASE WHEN c.radio_ltem_count < c.sample_count THEN ((c.lat_idx::bigint << 32) | (c.lon_idx::bigint & 4294967295)) END) AS smartphone_cells,
                       COALESCE(SUM(GREATEST(c.sample_count - c.radio_ltem_count, 0)), 0)::BIGINT AS smartphone_samples,
-                      COUNT(DISTINCT CASE WHEN c.radio_ltem_count > 0 THEN (c.lat_idx::text || ':' || c.lon_idx::text) END) AS ltem_cells,
+                      COUNT(DISTINCT CASE WHEN c.radio_ltem_count > 0 THEN ((c.lat_idx::bigint << 32) | (c.lon_idx::bigint & 4294967295)) END) AS ltem_cells,
                       COALESCE(SUM(c.radio_ltem_count), 0)::BIGINT AS ltem_samples,
                       MAX(c.last_observed_date) AS last_observed_date,
                       COUNT(DISTINCT c.source_id) AS active_sources
@@ -1886,6 +1886,7 @@ async fn pg_query_signal_cells(
     pool: &PgPool,
     filters: &QueryFilters,
     rollup_zoom: Option<i32>,
+    ordered: bool,
 ) -> Result<Vec<RawCellRow>, StoreError> {
     let table = if rollup_zoom.is_some() {
         "signal_tile_rollups"
@@ -1931,6 +1932,11 @@ async fn pg_query_signal_cells(
         idx += 4;
     }
 
+    let order_clause = if ordered {
+        "ORDER BY c.last_observed_date DESC, c.sample_count DESC"
+    } else {
+        ""
+    };
     let sql = format!(
         r#"
         SELECT
@@ -1942,7 +1948,7 @@ async fn pg_query_signal_cells(
         FROM {table} c
         JOIN sources s ON s.id = c.source_id
         WHERE {}
-        ORDER BY c.last_observed_date DESC, c.sample_count DESC
+        {order_clause}
         LIMIT ${idx}
         "#,
         conds.join(" AND ")
@@ -1998,6 +2004,7 @@ async fn sq_query_signal_cells(
     pool: &SqlitePool,
     filters: &QueryFilters,
     rollup_zoom: Option<i32>,
+    ordered: bool,
 ) -> Result<Vec<RawCellRow>, StoreError> {
     let table = if rollup_zoom.is_some() {
         "signal_tile_rollups"
@@ -2032,6 +2039,11 @@ async fn sq_query_signal_cells(
         conds.push("c.lat_idx >= ? AND c.lat_idx <= ? AND c.lon_idx >= ? AND c.lon_idx <= ?".to_string());
     }
 
+    let order_clause = if ordered {
+        "ORDER BY c.last_observed_date DESC, c.sample_count DESC"
+    } else {
+        ""
+    };
     let sql = format!(
         r#"
         SELECT
@@ -2043,7 +2055,7 @@ async fn sq_query_signal_cells(
         FROM {table} c
         JOIN sources s ON s.id = c.source_id
         WHERE {}
-        ORDER BY c.last_observed_date DESC, c.sample_count DESC
+        {order_clause}
         LIMIT ?
         "#,
         conds.join(" AND ")

@@ -32,7 +32,15 @@
   var currentRadio = 'all';
   var currentBasemap = 'topo';
   var activeProjection = 'globe';
-  var lastGeoJson = { type: 'FeatureCollection', features: [] };
+  var tileRevision = 0;
+
+  function omsTileUrl() {
+    var qs = '?carrier=' + encodeURIComponent(currentCarrier)
+      + '&network=' + encodeURIComponent(currentNetwork)
+      + '&radio=' + encodeURIComponent(currentRadio)
+      + (tileRevision > 0 ? '&v=' + tileRevision : '');
+    return window.location.origin + '/api/v1/oms/tiles/{z}/{x}/{y}.mvt' + qs;
+  }
 
   var demSource = null;
   if (typeof mlcontour !== 'undefined' && mlcontour.DemSource) {
@@ -282,14 +290,20 @@
   function ensureOmsLayers() {
     var src = map.getSource('oms-cells');
     if (src) {
-      src.setData(lastGeoJson);
+      refreshOmsSource();
       return;
     }
-    map.addSource('oms-cells', { type: 'geojson', data: lastGeoJson });
+    map.addSource('oms-cells', {
+      type: 'vector',
+      tiles: [omsTileUrl()],
+      minzoom: 0,
+      maxzoom: 14
+    });
     map.addLayer({
       id: 'oms-halo',
       type: 'circle',
       source: 'oms-cells',
+      'source-layer': 'oms',
       maxzoom: 8,
       paint: {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 8, 4, 14, 8, 18],
@@ -308,6 +322,7 @@
       id: 'oms-circles',
       type: 'circle',
       source: 'oms-cells',
+      'source-layer': 'oms',
       paint: {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, 3.5, 5, 5, 10, 6.5, 14, 9, 17, 13],
         'circle-color': [
@@ -324,16 +339,43 @@
     });
   }
 
+  function refreshOmsSource() {
+    var src = map.getSource('oms-cells');
+    if (src && typeof src.setTiles === 'function') {
+      src.setTiles([omsTileUrl()]);
+    } else if (map.isStyleLoaded()) {
+      try {
+        if (map.getLayer('oms-circles')) map.removeLayer('oms-circles');
+        if (map.getLayer('oms-halo')) map.removeLayer('oms-halo');
+        if (map.getSource('oms-cells')) map.removeSource('oms-cells');
+      } catch (e) {}
+      ensureOmsLayers();
+    }
+    refreshStats();
+  }
+
   async function refreshStats() {
     var cc = document.getElementById('map-cell-count');
     var sc = document.getElementById('map-sample-count');
     if (currentRadio !== 'all') {
-      var feats = Array.isArray(lastGeoJson.features) ? lastGeoJson.features : [];
-      var sumSamples = feats.reduce(function (acc, f) {
-        return acc + Number((f && f.properties && f.properties.sampleCount) || 0);
-      }, 0);
-      if (cc) cc.textContent = Number(feats.length).toLocaleString();
-      if (sc) sc.textContent = Number(sumSamples).toLocaleString();
+      map.once('idle', function () {
+        if (currentRadio === 'all') return;
+        var seen = {};
+        var count = 0;
+        var sumSamples = 0;
+        var feats = map.queryRenderedFeatures({ layers: ['oms-circles'] }) || [];
+        feats.forEach(function (f) {
+          var p = f && f.properties;
+          if (!p) return;
+          var key = p.id || (f.geometry && f.geometry.coordinates && f.geometry.coordinates.join(':'));
+          if (key && seen[key]) return;
+          if (key) seen[key] = true;
+          count += 1;
+          sumSamples += Number(p.sampleCount || 0);
+        });
+        if (cc) cc.textContent = Number(count).toLocaleString();
+        if (sc) sc.textContent = Number(sumSamples).toLocaleString();
+      });
       return;
     }
     try {
@@ -354,70 +396,8 @@
     } catch (e) {}
   }
 
-  function lonToTileX(lon, z) {
-    var n = Math.pow(2, z);
-    return Math.floor(((lon + 180) / 360) * n);
-  }
-  function latToTileY(lat, z) {
-    var n = Math.pow(2, z);
-    var clamped = Math.max(-85.0511, Math.min(85.0511, lat));
-    var rad = (clamped * Math.PI) / 180;
-    return Math.floor(((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n);
-  }
-
-  var loadSeq = 0;
-  async function loadViewportTiles() {
-    var seq = ++loadSeq;
-    var zoom = Math.round(map.getZoom());
-    var tileZoom = zoom <= 2 ? 2 : zoom <= 5 ? 5 : zoom <= 8 ? 8 : zoom <= 11 ? 11 : 13;
-    try {
-      var bounds = map.getBounds();
-      var n = Math.pow(2, tileZoom);
-      var xMin = Math.max(0, lonToTileX(bounds.getWest(), tileZoom));
-      var xMax = Math.min(n - 1, lonToTileX(bounds.getEast(), tileZoom));
-      var yMin = Math.max(0, latToTileY(bounds.getNorth(), tileZoom));
-      var yMax = Math.min(n - 1, latToTileY(bounds.getSouth(), tileZoom));
-
-      var tiles = [];
-      var qp = '?carrier=' + encodeURIComponent(currentCarrier)
-        + '&network=' + encodeURIComponent(currentNetwork)
-        + '&radio=' + encodeURIComponent(currentRadio);
-      if ((xMax - xMin + 1) * (yMax - yMin + 1) <= 16 && tileZoom >= 5) {
-        for (var tx = xMin; tx <= xMax; tx++) {
-          for (var ty = yMin; ty <= yMax; ty++) {
-            tiles.push('/api/v1/oms/tiles/' + tileZoom + '/' + tx + '/' + ty + '.geojson' + qp);
-          }
-        }
-      } else {
-        tiles.push('/api/v1/signal.geojson' + qp);
-      }
-
-      var responses = await Promise.all(tiles.map(function (u) {
-        return fetch(u).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
-      }));
-      if (seq !== loadSeq) return;
-
-      var seen = {};
-      var features = [];
-      responses.forEach(function (data) {
-        if (!data || !Array.isArray(data.features)) return;
-        data.features.forEach(function (f) {
-          var id = f && f.properties && f.properties.id;
-          if (id && seen[id]) return;
-          if (id) seen[id] = true;
-          features.push(f);
-        });
-      });
-
-      lastGeoJson = { type: 'FeatureCollection', features: features };
-      var src = map.getSource('oms-cells');
-      if (src) {
-        src.setData(lastGeoJson);
-      } else if (map.isStyleLoaded()) {
-        ensureOmsLayers();
-      }
-      refreshStats();
-    } catch (e) {}
+  function loadViewportTiles() {
+    refreshOmsSource();
   }
 
   map.on('style.load', function () {
@@ -426,8 +406,38 @@
     ensureOmsLayers();
   });
 
-  map.on('load', loadViewportTiles);
-  map.on('moveend', loadViewportTiles);
+  map.on('load', refreshStats);
+
+  // Fullscreen map mode (desktop & iOS Safari compatible)
+  var mapShell = document.getElementById('oms-map-shell');
+  var fsBtn = document.getElementById('map-fullscreen-btn');
+  var fsOpenLabel = cfg.fsOpenLabel || 'Fullscreen';
+  var fsCloseLabel = cfg.fsCloseLabel || 'Exit';
+
+  function setMapFullscreen(enabled) {
+    if (!mapShell) return;
+    mapShell.classList.toggle('is-fullscreen', enabled);
+    document.body.classList.toggle('oms-map-fullscreen', enabled);
+    if (fsBtn) {
+      fsBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+      fsBtn.textContent = enabled ? fsCloseLabel : fsOpenLabel;
+    }
+    try { map.resize(); } catch (e) {}
+    requestAnimationFrame(function () {
+      try { map.resize(); } catch (e) {}
+    });
+  }
+
+  fsBtn?.addEventListener('click', function () {
+    var active = !!(mapShell && mapShell.classList.contains('is-fullscreen'));
+    setMapFullscreen(!active);
+  });
+
+  window.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && mapShell && mapShell.classList.contains('is-fullscreen')) {
+      setMapFullscreen(false);
+    }
+  });
 
   map.on('click', 'oms-circles', function (e) {
     var f = e.features && e.features[0];
@@ -596,6 +606,7 @@
       var out = await res.json();
       if (!res.ok) throw new Error(out.error || 'Error');
       if (msg) { msg.className = 'msg msg-ok'; msg.textContent = 'Recorded: ' + (out.cellId || 'ok'); }
+      tileRevision += 1;
       loadViewportTiles();
       refreshContributors();
     } catch (err) {
