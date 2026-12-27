@@ -20,7 +20,7 @@ pub const OMS_GRID_DEGREES: f64 = 1.0 / (SIGNAL_GRID_SCALE as f64);
 pub const DEFAULT_TRIM_RADIUS_M: f64 = 200.0;
 pub const DEFAULT_MAX_PER_CELL: i64 = 3;
 pub const MAX_SAMPLES_PER_REQUEST: usize = 5_000;
-pub const MAX_CELLS_PER_REQUEST: usize = 10_000;
+pub const MAX_CELLS_PER_REQUEST: usize = 25_000;
 
 /// Pre-aggregated zoom pyramid levels: (rollup_zoom, lat_lon_idx_divisor).
 /// Raw `signal_cells` uses 0.0001° (~11m) for z >= 13.

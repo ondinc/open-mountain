@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, patch, post};
@@ -150,7 +150,10 @@ pub fn build_router(state: AppState) -> Router {
             get(api_updates).options(options_open_data),
         )
         // OMS Writes
-        .route("/api/v1/signal/ingest", post(api_signal_ingest))
+        .route(
+            "/api/v1/signal/ingest",
+            post(api_signal_ingest).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
         .route("/api/v1/signal/spot-report", post(api_spot_report))
         .route("/api/v1/contributors/apply", post(api_apply_partner))
         // OMB v0.1 Blind Post Office

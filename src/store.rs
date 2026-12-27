@@ -1481,13 +1481,75 @@ async fn pg_upsert_cell_deltas(
     Ok(deltas.len())
 }
 
+fn merge_signal_deltas(deltas: &[SignalCellDelta], divisor: Option<i32>) -> Vec<SignalCellDelta> {
+    let mut map: std::collections::HashMap<(i32, i32, String), SignalCellDelta> =
+        std::collections::HashMap::with_capacity(deltas.len());
+    for d in deltas {
+        let (lat_idx, lon_idx) = match divisor {
+            Some(div) => (
+                rollup_bucket_index(d.lat_idx, div),
+                rollup_bucket_index(d.lon_idx, div),
+            ),
+            None => (d.lat_idx, d.lon_idx),
+        };
+        let key = (lat_idx, lon_idx, d.carrier.clone());
+        if let Some(existing) = map.get_mut(&key) {
+            existing.merge_from(d);
+        } else {
+            let mut copy = d.clone();
+            copy.lat_idx = lat_idx;
+            copy.lon_idx = lon_idx;
+            map.insert(key, copy);
+        }
+    }
+    map.into_values().collect()
+}
+
 async fn pg_upsert_cell_deltas_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     source_id: &str,
     deltas: &[SignalCellDelta],
     now_iso: &str,
 ) -> Result<(), StoreError> {
-    for d in deltas {
+    const CHUNK_SIZE: usize = 5_000;
+    let merged = merge_signal_deltas(deltas, None);
+    for chunk in merged.chunks(CHUNK_SIZE) {
+        let mut lat_idx = Vec::with_capacity(chunk.len());
+        let mut lon_idx = Vec::with_capacity(chunk.len());
+        let mut carrier = Vec::with_capacity(chunk.len());
+        let mut sample_count = Vec::with_capacity(chunk.len());
+        let mut reachable_count = Vec::with_capacity(chunk.len());
+        let mut offline_count = Vec::with_capacity(chunk.len());
+        let mut level_sum = Vec::with_capacity(chunk.len());
+        let mut level_count = Vec::with_capacity(chunk.len());
+        let mut dbm_sum = Vec::with_capacity(chunk.len());
+        let mut dbm_count = Vec::with_capacity(chunk.len());
+        let mut rtt_ms_sum = Vec::with_capacity(chunk.len());
+        let mut rtt_count = Vec::with_capacity(chunk.len());
+        let mut radio_5g_count = Vec::with_capacity(chunk.len());
+        let mut radio_lte_count = Vec::with_capacity(chunk.len());
+        let mut radio_ltem_count = Vec::with_capacity(chunk.len());
+        let mut radio_3g_count = Vec::with_capacity(chunk.len());
+        let mut last_observed_date = Vec::with_capacity(chunk.len());
+        for d in chunk {
+            lat_idx.push(d.lat_idx);
+            lon_idx.push(d.lon_idx);
+            carrier.push(d.carrier.as_str());
+            sample_count.push(d.sample_count);
+            reachable_count.push(d.reachable_count);
+            offline_count.push(d.offline_count);
+            level_sum.push(d.level_sum);
+            level_count.push(d.level_count);
+            dbm_sum.push(d.dbm_sum);
+            dbm_count.push(d.dbm_count);
+            rtt_ms_sum.push(d.rtt_ms_sum);
+            rtt_count.push(d.rtt_count);
+            radio_5g_count.push(d.radio_5g_count);
+            radio_lte_count.push(d.radio_lte_count);
+            radio_ltem_count.push(d.radio_ltem_count);
+            radio_3g_count.push(d.radio_3g_count);
+            last_observed_date.push(d.last_observed_date.as_str());
+        }
         sqlx::query(
             r#"
             INSERT INTO signal_cells (
@@ -1496,7 +1558,26 @@ async fn pg_upsert_cell_deltas_tx(
               level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
               radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
               last_observed_date, updated_at
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+            )
+            SELECT
+              $1, u.lat_idx, u.lon_idx, u.carrier,
+              u.sample_count, u.reachable_count, u.offline_count,
+              u.level_sum, u.level_count, u.dbm_sum, u.dbm_count, u.rtt_ms_sum, u.rtt_count,
+              u.radio_5g_count, u.radio_lte_count, u.radio_ltem_count, u.radio_3g_count,
+              u.last_observed_date, $19
+            FROM UNNEST(
+              $2::int4[], $3::int4[], $4::text[],
+              $5::int8[], $6::int8[], $7::int8[],
+              $8::int8[], $9::int8[], $10::int8[], $11::int8[], $12::int8[], $13::int8[],
+              $14::int8[], $15::int8[], $16::int8[], $17::int8[],
+              $18::text[]
+            ) AS u(
+              lat_idx, lon_idx, carrier,
+              sample_count, reachable_count, offline_count,
+              level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
+              radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
+              last_observed_date
+            )
             ON CONFLICT(source_id, lat_idx, lon_idx, carrier) DO UPDATE SET
               sample_count = signal_cells.sample_count + EXCLUDED.sample_count,
               reachable_count = signal_cells.reachable_count + EXCLUDED.reachable_count,
@@ -1519,30 +1600,67 @@ async fn pg_upsert_cell_deltas_tx(
             "#,
         )
         .bind(source_id)
-        .bind(d.lat_idx)
-        .bind(d.lon_idx)
-        .bind(&d.carrier)
-        .bind(d.sample_count)
-        .bind(d.reachable_count)
-        .bind(d.offline_count)
-        .bind(d.level_sum)
-        .bind(d.level_count)
-        .bind(d.dbm_sum)
-        .bind(d.dbm_count)
-        .bind(d.rtt_ms_sum)
-        .bind(d.rtt_count)
-        .bind(d.radio_5g_count)
-        .bind(d.radio_lte_count)
-        .bind(d.radio_ltem_count)
-        .bind(d.radio_3g_count)
-        .bind(&d.last_observed_date)
+        .bind(&lat_idx)
+        .bind(&lon_idx)
+        .bind(&carrier)
+        .bind(&sample_count)
+        .bind(&reachable_count)
+        .bind(&offline_count)
+        .bind(&level_sum)
+        .bind(&level_count)
+        .bind(&dbm_sum)
+        .bind(&dbm_count)
+        .bind(&rtt_ms_sum)
+        .bind(&rtt_count)
+        .bind(&radio_5g_count)
+        .bind(&radio_lte_count)
+        .bind(&radio_ltem_count)
+        .bind(&radio_3g_count)
+        .bind(&last_observed_date)
         .bind(now_iso)
         .execute(&mut **tx)
         .await?;
+    }
 
-        for &(zoom, divisor) in ROLLUP_ZOOMS {
-            let r_lat = rollup_bucket_index(d.lat_idx, divisor);
-            let r_lon = rollup_bucket_index(d.lon_idx, divisor);
+    for &(zoom, divisor) in ROLLUP_ZOOMS {
+        let r_merged = merge_signal_deltas(&merged, Some(divisor));
+        for chunk in r_merged.chunks(CHUNK_SIZE) {
+            let mut lat_idx = Vec::with_capacity(chunk.len());
+            let mut lon_idx = Vec::with_capacity(chunk.len());
+            let mut carrier = Vec::with_capacity(chunk.len());
+            let mut sample_count = Vec::with_capacity(chunk.len());
+            let mut reachable_count = Vec::with_capacity(chunk.len());
+            let mut offline_count = Vec::with_capacity(chunk.len());
+            let mut level_sum = Vec::with_capacity(chunk.len());
+            let mut level_count = Vec::with_capacity(chunk.len());
+            let mut dbm_sum = Vec::with_capacity(chunk.len());
+            let mut dbm_count = Vec::with_capacity(chunk.len());
+            let mut rtt_ms_sum = Vec::with_capacity(chunk.len());
+            let mut rtt_count = Vec::with_capacity(chunk.len());
+            let mut radio_5g_count = Vec::with_capacity(chunk.len());
+            let mut radio_lte_count = Vec::with_capacity(chunk.len());
+            let mut radio_ltem_count = Vec::with_capacity(chunk.len());
+            let mut radio_3g_count = Vec::with_capacity(chunk.len());
+            let mut last_observed_date = Vec::with_capacity(chunk.len());
+            for d in chunk {
+                lat_idx.push(d.lat_idx);
+                lon_idx.push(d.lon_idx);
+                carrier.push(d.carrier.as_str());
+                sample_count.push(d.sample_count);
+                reachable_count.push(d.reachable_count);
+                offline_count.push(d.offline_count);
+                level_sum.push(d.level_sum);
+                level_count.push(d.level_count);
+                dbm_sum.push(d.dbm_sum);
+                dbm_count.push(d.dbm_count);
+                rtt_ms_sum.push(d.rtt_ms_sum);
+                rtt_count.push(d.rtt_count);
+                radio_5g_count.push(d.radio_5g_count);
+                radio_lte_count.push(d.radio_lte_count);
+                radio_ltem_count.push(d.radio_ltem_count);
+                radio_3g_count.push(d.radio_3g_count);
+                last_observed_date.push(d.last_observed_date.as_str());
+            }
             sqlx::query(
                 r#"
                 INSERT INTO signal_tile_rollups (
@@ -1551,7 +1669,26 @@ async fn pg_upsert_cell_deltas_tx(
                   level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
                   radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
                   last_observed_date, updated_at
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+                )
+                SELECT
+                  $1, $2, u.lat_idx, u.lon_idx, u.carrier,
+                  u.sample_count, u.reachable_count, u.offline_count,
+                  u.level_sum, u.level_count, u.dbm_sum, u.dbm_count, u.rtt_ms_sum, u.rtt_count,
+                  u.radio_5g_count, u.radio_lte_count, u.radio_ltem_count, u.radio_3g_count,
+                  u.last_observed_date, $20
+                FROM UNNEST(
+                  $3::int4[], $4::int4[], $5::text[],
+                  $6::int8[], $7::int8[], $8::int8[],
+                  $9::int8[], $10::int8[], $11::int8[], $12::int8[], $13::int8[], $14::int8[],
+                  $15::int8[], $16::int8[], $17::int8[], $18::int8[],
+                  $19::text[]
+                ) AS u(
+                  lat_idx, lon_idx, carrier,
+                  sample_count, reachable_count, offline_count,
+                  level_sum, level_count, dbm_sum, dbm_count, rtt_ms_sum, rtt_count,
+                  radio_5g_count, radio_lte_count, radio_ltem_count, radio_3g_count,
+                  last_observed_date
+                )
                 ON CONFLICT(zoom, source_id, lat_idx, lon_idx, carrier) DO UPDATE SET
                   sample_count = signal_tile_rollups.sample_count + EXCLUDED.sample_count,
                   reachable_count = signal_tile_rollups.reachable_count + EXCLUDED.reachable_count,
@@ -1575,23 +1712,23 @@ async fn pg_upsert_cell_deltas_tx(
             )
             .bind(zoom)
             .bind(source_id)
-            .bind(r_lat)
-            .bind(r_lon)
-            .bind(&d.carrier)
-            .bind(d.sample_count)
-            .bind(d.reachable_count)
-            .bind(d.offline_count)
-            .bind(d.level_sum)
-            .bind(d.level_count)
-            .bind(d.dbm_sum)
-            .bind(d.dbm_count)
-            .bind(d.rtt_ms_sum)
-            .bind(d.rtt_count)
-            .bind(d.radio_5g_count)
-            .bind(d.radio_lte_count)
-            .bind(d.radio_ltem_count)
-            .bind(d.radio_3g_count)
-            .bind(&d.last_observed_date)
+            .bind(&lat_idx)
+            .bind(&lon_idx)
+            .bind(&carrier)
+            .bind(&sample_count)
+            .bind(&reachable_count)
+            .bind(&offline_count)
+            .bind(&level_sum)
+            .bind(&level_count)
+            .bind(&dbm_sum)
+            .bind(&dbm_count)
+            .bind(&rtt_ms_sum)
+            .bind(&rtt_count)
+            .bind(&radio_5g_count)
+            .bind(&radio_lte_count)
+            .bind(&radio_ltem_count)
+            .bind(&radio_3g_count)
+            .bind(&last_observed_date)
             .bind(now_iso)
             .execute(&mut **tx)
             .await?;
