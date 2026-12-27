@@ -556,11 +556,6 @@ pub fn render_signal_hub_page(
           <button type="button" class="chip" data-basemap="opentopomap">OpenTopoMap</button>
           <button type="button" class="chip" data-basemap="standard">{bm_std}</button>
         </div>
-        <div class="chips" role="group" aria-label="Display style">
-          <button type="button" class="chip active" data-viz="mesh">{viz_mesh}</button>
-          <button type="button" class="chip" data-viz="surface">{viz_surface}</button>
-          <button type="button" class="chip" data-viz="dots">{viz_dots}</button>
-        </div>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;">
           <div class="map-filter">
             <label for="radio-filter" class="map-filter-label">Radio</label>
@@ -735,9 +730,6 @@ curl "{ndjson_url}?bbox=7.5,45.9,8.1,46.2&amp;stream=1"</code></pre>
         net_ltem = tx(locale, "IoT (LTE-M)", "IoT (LTE-M)"),
         bm_topo = tx(locale, "地形・登山道", "Topo & Trails"),
         bm_std = tx(locale, "標準", "Standard"),
-        viz_mesh = tx(locale, "メッシュ", "Mesh"),
-        viz_surface = tx(locale, "分布図", "Coverage"),
-        viz_dots = tx(locale, "ドット", "Dots"),
         all_radios = tx(locale, "すべての方式", "All radios"),
         net_note = tx(
             locale,

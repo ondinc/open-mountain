@@ -31,75 +31,16 @@
   var currentNetwork = 'all';
   var currentRadio = 'all';
   var currentBasemap = 'topo';
-  var currentViz = 'mesh';
   var activeProjection = 'globe';
   var tileRevision = 0;
+  var clickSeq = 0;
 
-  var OMS_LAYER_IDS = [
-    'oms-mesh-globe',
-    'oms-mesh-fill',
-    'oms-surface-outer',
-    'oms-surface-core',
-    'oms-dots-circles'
-  ];
-  var OMS_INTERACTIVE_LAYERS = [
-    'oms-mesh-fill',
-    'oms-mesh-globe',
-    'oms-surface-core',
-    'oms-dots-circles'
-  ];
-
-  function signalColorExpr() {
-    return [
-      'case',
-      ['==', ['get', 'status'], 'offline'], '#dc2626',
-      ['all', ['==', ['get', 'status'], 'weak'], ['<', ['coalesce', ['get', 'reachableRate'], 1], 0.5]], '#ea580c',
-      ['==', ['get', 'status'], 'weak'], '#eab308',
-      [
-        'all',
-        ['==', ['get', 'status'], 'good'],
-        [
-          'any',
-          ['all', ['has', 'avgDbm'], ['>=', ['get', 'avgDbm'], -85]],
-          ['all', ['has', 'avgLevel'], ['>=', ['get', 'avgLevel'], 3.5]]
-        ]
-      ], '#15803d',
-      ['==', ['get', 'status'], 'good'], '#22c55e',
-      '#737373'
-    ];
-  }
-
-  function statusSortKeyExpr() {
-    return [
-      'match', ['get', 'status'],
-      'offline', 3,
-      'weak', 2,
-      'good', 1,
-      0
-    ];
-  }
-
-  function applyVizVisibility() {
-    var modeMap = {
-      'oms-mesh-globe': currentViz === 'mesh' ? 'visible' : 'none',
-      'oms-mesh-fill': currentViz === 'mesh' ? 'visible' : 'none',
-      'oms-surface-outer': currentViz === 'surface' ? 'visible' : 'none',
-      'oms-surface-core': currentViz === 'surface' ? 'visible' : 'none',
-      'oms-dots-circles': currentViz === 'dots' ? 'visible' : 'none'
-    };
-    OMS_LAYER_IDS.forEach(function (id) {
-      if (map.getLayer(id)) {
-        try { map.setLayoutProperty(id, 'visibility', modeMap[id]); } catch (e) {}
-      }
-    });
-  }
-
-  function omsTileUrl() {
-    var qs = '?s=2&carrier=' + encodeURIComponent(currentCarrier)
+  function omsPngTileUrl() {
+    var qs = '?s=3&carrier=' + encodeURIComponent(currentCarrier)
       + '&network=' + encodeURIComponent(currentNetwork)
       + '&radio=' + encodeURIComponent(currentRadio)
       + (tileRevision > 0 ? '&v=' + tileRevision : '');
-    return window.location.origin + '/api/v1/oms/tiles/{z}/{x}/{y}.mvt' + qs;
+    return window.location.origin + '/api/v1/oms/tiles/{z}/{x}/{y}.png' + qs;
   }
 
   var demSource = null;
@@ -347,114 +288,64 @@
     }
   }
 
+  function findCoverageBeforeId() {
+    if (currentBasemap === 'opentopomap') return undefined;
+    var styleLayers = (map.getStyle() && map.getStyle().layers) || [];
+    for (var i = 0; i < styleLayers.length; i += 1) {
+      var l = styleLayers[i];
+      if (!l) continue;
+      if (
+        l.type === 'symbol'
+        || l.id === 'oms-trails-track'
+        || l.id === 'oms-trails-path-casing'
+        || l.id === 'oms-trails-path'
+        || l.id === 'oms-contour-labels'
+      ) {
+        return l.id;
+      }
+    }
+    return undefined;
+  }
+
   function ensureOmsLayers() {
-    var src = map.getSource('oms-cells');
+    var src = map.getSource('oms-coverage');
     if (src) {
       refreshOmsSource();
       return;
     }
-    map.addSource('oms-cells', {
-      type: 'vector',
-      tiles: [omsTileUrl()],
+    map.addSource('oms-coverage', {
+      type: 'raster',
+      tiles: [omsPngTileUrl()],
+      tileSize: 256,
       minzoom: 0,
-      maxzoom: 15
+      maxzoom: 16
     });
-    var colorExpr = signalColorExpr();
-    var sortExpr = statusSortKeyExpr();
     var dark = isDark();
-
-    // 1. Mesh mode (borderless dot on globe z0..4, non-overlapping grid squares z5+)
-    map.addLayer({
-      id: 'oms-mesh-globe',
-      type: 'circle',
-      source: 'oms-cells',
-      'source-layer': 'oms',
-      maxzoom: 5,
-      layout: {
-        'circle-sort-key': sortExpr
+    var opacity = currentBasemap === 'opentopomap'
+      ? (dark ? 0.54 : 0.48)
+      : (dark ? 0.60 : 0.52);
+    map.addLayer(
+      {
+        id: 'oms-coverage-raster',
+        type: 'raster',
+        source: 'oms-coverage',
+        paint: {
+          'raster-opacity': opacity,
+          'raster-fade-duration': 100
+        }
       },
-      paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 3.5, 4, 5.5],
-        'circle-color': colorExpr,
-        'circle-opacity': 0.85
-      }
-    });
-    map.addLayer({
-      id: 'oms-mesh-fill',
-      type: 'fill',
-      source: 'oms-cells',
-      'source-layer': 'oms_grid',
-      minzoom: 5,
-      paint: {
-        'fill-color': colorExpr,
-        'fill-opacity': dark ? 0.65 : 0.58,
-        'fill-antialias': false
-      }
-    });
-
-    // 2. Coverage Surface mode (smooth soft-merged signal field)
-    map.addLayer({
-      id: 'oms-surface-outer',
-      type: 'circle',
-      source: 'oms-cells',
-      'source-layer': 'oms',
-      layout: {
-        'circle-sort-key': sortExpr
-      },
-      paint: {
-        'circle-color': colorExpr,
-        'circle-blur': 0.9,
-        'circle-opacity': dark ? 0.36 : 0.32,
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, 5, 5, 8, 8, 11, 11, 13, 14, 15, 17, 24]
-      }
-    });
-    map.addLayer({
-      id: 'oms-surface-core',
-      type: 'circle',
-      source: 'oms-cells',
-      'source-layer': 'oms',
-      layout: {
-        'circle-sort-key': sortExpr
-      },
-      paint: {
-        'circle-color': colorExpr,
-        'circle-blur': 0.45,
-        'circle-opacity': dark ? 0.58 : 0.52,
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, 3, 5, 4.5, 8, 6.5, 11, 7.5, 14, 9, 17, 14]
-      }
-    });
-
-    // 3. Micro-Dots mode (borderless precision points, offline rendered on top)
-    map.addLayer({
-      id: 'oms-dots-circles',
-      type: 'circle',
-      source: 'oms-cells',
-      'source-layer': 'oms',
-      layout: {
-        'circle-sort-key': sortExpr
-      },
-      paint: {
-        'circle-color': colorExpr,
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, 2.2, 5, 2.5, 8, 2.8, 11, 3.3, 14, 4.2, 17, 6.5],
-        'circle-opacity': 0.82,
-        'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 15, 0, 16, 0.7],
-        'circle-stroke-color': dark ? '#0c0c0c' : '#ffffff'
-      }
-    });
-
-    applyVizVisibility();
+      findCoverageBeforeId()
+    );
   }
 
   function refreshOmsSource() {
-    var src = map.getSource('oms-cells');
+    var src = map.getSource('oms-coverage');
     if (src && typeof src.setTiles === 'function') {
-      src.setTiles([omsTileUrl()]);
+      src.setTiles([omsPngTileUrl()]);
     } else if (map.isStyleLoaded()) {
       try {
-        OMS_LAYER_IDS.forEach(function (id) {
-          if (map.getLayer(id)) map.removeLayer(id);
-        });
-        if (map.getSource('oms-cells')) map.removeSource('oms-cells');
+        if (map.getLayer('oms-coverage-raster')) map.removeLayer('oms-coverage-raster');
+        if (map.getSource('oms-coverage')) map.removeSource('oms-coverage');
       } catch (e) {}
       ensureOmsLayers();
     }
@@ -464,28 +355,21 @@
   async function refreshStats() {
     var cc = document.getElementById('map-cell-count');
     var sc = document.getElementById('map-sample-count');
-    if (currentRadio !== 'all') {
-      map.once('idle', function () {
-        if (currentRadio === 'all') return;
-        var seen = {};
-        var count = 0;
-        var sumSamples = 0;
-        var activeLayers = OMS_INTERACTIVE_LAYERS.filter(function (id) {
-          return map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none';
-        });
-        var feats = activeLayers.length > 0 ? (map.queryRenderedFeatures({ layers: activeLayers }) || []) : [];
-        feats.forEach(function (f) {
-          var p = f && f.properties;
-          if (!p) return;
-          var key = p.id || (f.geometry && f.geometry.coordinates && f.geometry.coordinates.join(':'));
-          if (key && seen[key]) return;
-          if (key) seen[key] = true;
-          count += 1;
-          sumSamples += Number(p.sampleCount || 0);
-        });
-        if (cc) cc.textContent = Number(count).toLocaleString();
-        if (sc) sc.textContent = Number(sumSamples).toLocaleString();
-      });
+    if (currentRadio !== 'all' && currentRadio !== 'ltem') {
+      try {
+        var qs = '?carrier=' + encodeURIComponent(currentCarrier)
+          + '&network=' + encodeURIComponent(currentNetwork)
+          + '&radio=' + encodeURIComponent(currentRadio)
+          + '&limit=10000';
+        var r = await fetch('/api/v1/signal.geojson' + qs);
+        if (!r.ok) return;
+        var data = await r.json();
+        var sum = data && data.summary;
+        if (sum) {
+          if (cc) cc.textContent = Number(sum.totalCells || 0).toLocaleString();
+          if (sc) sc.textContent = Number(sum.totalSamples || 0).toLocaleString();
+        }
+      } catch (e) {}
       return;
     }
     try {
@@ -494,12 +378,14 @@
       var s = await res.json();
       var cells = s.totalCells || 0;
       var samples = s.totalSamples || 0;
-      if (currentNetwork === 'smartphone' && typeof s.smartphoneCells === 'number') {
+      if (currentRadio === 'ltem' || currentNetwork === 'ltem') {
+        if (typeof s.ltemCells === 'number') {
+          cells = s.ltemCells;
+          samples = s.ltemSamples || 0;
+        }
+      } else if (currentNetwork === 'smartphone' && typeof s.smartphoneCells === 'number') {
         cells = s.smartphoneCells;
         samples = s.smartphoneSamples || 0;
-      } else if (currentNetwork === 'ltem' && typeof s.ltemCells === 'number') {
-        cells = s.ltemCells;
-        samples = s.ltemSamples || 0;
       }
       if (cc) cc.textContent = Number(cells).toLocaleString();
       if (sc) sc.textContent = Number(samples).toLocaleString();
@@ -549,10 +435,8 @@
     }
   });
 
-  function handleCellClick(e) {
-    var f = e.features && e.features[0];
-    if (!f) return;
-    var p = f.properties || {};
+  function showCellPopup(lngLat, f) {
+    var p = (f && f.properties) || {};
     var rate = Math.round(Number(p.reachableRate || 0) * 100);
     var breakdown = [];
     if (Array.isArray(p.carrierBreakdown)) {
@@ -576,31 +460,57 @@
       + (p.avgDbm != null ? 'Avg dBm: ' + escapeHtml(p.avgDbm) + '<br/>' : '')
       + (carrierLines ? carrierLines + '<br/>' : '')
       + 'Sources: ' + Number(p.sourceCount || 1) + ' · ' + escapeHtml(p.lastObservedDate || '');
-    new maplibregl.Popup().setLngLat(e.lngLat).setHTML(html).addTo(map);
+    new maplibregl.Popup().setLngLat(lngLat).setHTML(html).addTo(map);
   }
-  OMS_INTERACTIVE_LAYERS.forEach(function (layerId) {
-    map.on('click', layerId, handleCellClick);
-    map.on('mouseenter', layerId, function () { map.getCanvas().style.cursor = 'pointer'; });
-    map.on('mouseleave', layerId, function () { map.getCanvas().style.cursor = ''; });
-  });
 
-  document.querySelectorAll('.chip[data-viz]').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      document.querySelectorAll('.chip[data-viz]').forEach(function (b) { b.classList.remove('active'); });
-      btn.classList.add('active');
-      currentViz = btn.getAttribute('data-viz') || 'mesh';
-      applyVizVisibility();
-      if (currentRadio !== 'all') refreshStats();
-    });
-  });
-
-  map.on('click', function (e) {
+  map.on('click', async function (e) {
     var latInput = document.getElementById('spot-lat');
     var lonInput = document.getElementById('spot-lon');
     if (latInput && lonInput) {
       latInput.value = e.lngLat.lat.toFixed(4);
       lonInput.value = e.lngLat.lng.toFixed(4);
     }
+
+    var seq = (clickSeq += 1);
+    var z = map.getZoom();
+    var pxPerDeg = (512 * Math.pow(2, z)) / 360;
+    var dLon = Math.max(0.0003, Math.min(14 / pxPerDeg, 0.75));
+    var cosLat = Math.max(0.2, Math.cos((e.lngLat.lat * Math.PI) / 180));
+    var dLat = Math.max(0.0003, Math.min(dLon * cosLat, 0.75));
+    var minLon = Math.max(-180, e.lngLat.lng - dLon).toFixed(6);
+    var maxLon = Math.min(180, e.lngLat.lng + dLon).toFixed(6);
+    var minLat = Math.max(-85.05, e.lngLat.lat - dLat).toFixed(6);
+    var maxLat = Math.min(85.05, e.lngLat.lat + dLat).toFixed(6);
+
+    try {
+      var url = '/api/v1/signal.geojson?bbox=' + encodeURIComponent(minLon + ',' + minLat + ',' + maxLon + ',' + maxLat)
+        + '&carrier=' + encodeURIComponent(currentCarrier)
+        + '&network=' + encodeURIComponent(currentNetwork)
+        + '&radio=' + encodeURIComponent(currentRadio)
+        + '&limit=25';
+      var res = await fetch(url);
+      if (!res.ok || seq !== clickSeq) return;
+      var data = await res.json();
+      if (seq !== clickSeq || !data || !Array.isArray(data.features) || data.features.length === 0) return;
+
+      var best = null;
+      var bestDist = Infinity;
+      for (var i = 0; i < data.features.length; i += 1) {
+        var f = data.features[i];
+        var coords = f && f.geometry && f.geometry.coordinates;
+        if (!Array.isArray(coords) || coords.length < 2) continue;
+        var dx = coords[0] - e.lngLat.lng;
+        var dy = coords[1] - e.lngLat.lat;
+        var d2 = dx * dx + dy * dy;
+        if (d2 < bestDist) {
+          bestDist = d2;
+          best = f;
+        }
+      }
+      if (best) {
+        showCellPopup(e.lngLat, best);
+      }
+    } catch (err) {}
   });
 
   window.addEventListener('omn-theme-change', function (ev) {

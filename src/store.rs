@@ -191,6 +191,7 @@ impl Store {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn query_tile_cells(
         &self,
         z: u8,
@@ -201,9 +202,20 @@ impl Store {
         radio: &str,
         limit: i64,
         is_mvt: bool,
+        margin_deg: f64,
     ) -> Result<Option<(f64, Vec<RawCellRow>)>, StoreError> {
-        let Some(bbox) = tile_to_bbox(z, x, y) else {
+        let Some(raw_bbox) = tile_to_bbox(z, x, y) else {
             return Ok(None);
+        };
+        let bbox = if margin_deg > 0.0 {
+            (
+                (raw_bbox.0 - margin_deg).max(-180.0),
+                (raw_bbox.1 - margin_deg).max(-85.051_128_78),
+                (raw_bbox.2 + margin_deg).min(180.0),
+                (raw_bbox.3 + margin_deg).min(85.051_128_78),
+            )
+        } else {
+            raw_bbox
         };
         let filters = QueryFilters {
             carrier: carrier.to_string(),

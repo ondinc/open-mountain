@@ -1169,9 +1169,42 @@ async fn test_ltem_separation_and_network_filtering() {
     assert!(html.contains("maplibre-contour@0.2.0"));
     assert!(html.contains("id=\"oms-map-shell\""));
     assert!(html.contains("id=\"map-fullscreen-btn\""));
-    assert!(html.contains("class=\"chip active\" data-viz=\"mesh\""));
-    assert!(html.contains("data-viz=\"surface\""));
-    assert!(html.contains("data-viz=\"dots\""));
+    assert!(!html.contains("data-viz=\"mesh\""));
+    assert!(!html.contains("data-viz=\"surface\""));
+    assert!(!html.contains("data-viz=\"dots\""));
+
+    // Verify crisp PNG coverage tile returns 200 OK, image/png, no gzip, and PNG signature
+    let res_png = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/oms/tiles/13/7186/3244.png?network=all")
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_png.status(), StatusCode::OK);
+    assert_eq!(
+        res_png.headers().get("content-type").and_then(|v| v.to_str().ok()),
+        Some("image/png")
+    );
+    assert!(res_png.headers().get(header::CONTENT_ENCODING).is_none());
+    let png_bytes = body_bytes(res_png).await;
+    assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let res_png_empty = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/oms/tiles/13/0/0.png?network=all")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_png_empty.status(), StatusCode::NO_CONTENT);
 
     // Verify MVT binary tile returns 200 OK with dual layers (oms + oms_grid) for populated z=13 tile
     let res_mvt = app
