@@ -71,13 +71,9 @@ impl SnapshotCache {
     }
 
     pub fn set_bytes(&self, key: &str, body_bytes: Vec<u8>, content_type: &'static str) -> Arc<CachedEntry> {
-        let gzip_bytes = if content_type == "image/png" {
-            Vec::new()
-        } else {
-            let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-            let _ = encoder.write_all(&body_bytes);
-            encoder.finish().unwrap_or_default()
-        };
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        let _ = encoder.write_all(&body_bytes);
+        let gzip_bytes = encoder.finish().unwrap_or_default();
 
         let mut hasher = Sha1::new();
         hasher.update(&body_bytes);

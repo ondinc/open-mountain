@@ -29,7 +29,6 @@ use crate::oms::{
     DEFAULT_TRIM_RADIUS_M, OMS_GRID_DEGREES, OMS_LICENSE, OMS_SPEC_VERSION,
 };
 use crate::store::Store;
-use crate::tile_png::{encode_oms_png, tile_margin_degrees};
 use crate::updates::{render_updates_rss, UPDATES};
 use crate::views::{
     render_beacon_page, render_beacon_spec_page, render_developers_page, render_home_page,
@@ -817,9 +816,7 @@ async fn api_signal_tile(
     Path((z, x, y_fmt)): Path<(u8, u32, String)>,
     Query(q): Query<TileQuery>,
 ) -> Response {
-    let (y_str, fmt) = if let Some(s) = y_fmt.strip_suffix(".png") {
-        (s, "png")
-    } else if let Some(s) = y_fmt.strip_suffix(".mvt") {
+    let (y_str, fmt) = if let Some(s) = y_fmt.strip_suffix(".mvt") {
         (s, "mvt")
     } else if let Some(s) = y_fmt.strip_suffix(".pbf") {
         (s, "mvt")
@@ -830,49 +827,38 @@ async fn api_signal_tile(
     } else {
         return json_with_oms(
             StatusCode::BAD_REQUEST,
-            json!({ "error": "Tile extension must be .png, .mvt, .pbf, .geojson, or .json" }),
+            json!({ "error": "Tile extension must be .mvt, .pbf, .geojson, or .json" }),
         );
     };
     let Ok(y) = y_str.parse::<u32>() else {
         return json_with_oms(StatusCode::BAD_REQUEST, json!({ "error": "Invalid tile y" }));
     };
-    let is_png = fmt == "png";
     let is_mvt = fmt == "mvt";
     let is_json = fmt == "json";
     let carrier = normalize_carrier_filter(q.carrier.as_deref());
     let network = normalize_network_filter(q.network.as_deref());
     let radio = normalize_radio_filter(q.radio.as_deref());
     let min_samples = q.min_samples.unwrap_or(1).clamp(1, 1000);
-    let default_limit = if is_png {
-        25_000
-    } else if is_mvt {
-        8_000
-    } else {
-        5_000
-    };
+    let default_limit = if is_mvt { 20_000 } else { 5_000 };
     let limit = q.limit.unwrap_or(default_limit).clamp(1, 30_000);
-    let content_type = if is_png {
-        "image/png"
-    } else if is_mvt {
+    let content_type = if is_mvt {
         "application/vnd.mapbox-vector-tile"
     } else if is_json {
         "application/json; charset=utf-8"
     } else {
         "application/geo+json; charset=utf-8"
     };
-    let cache_control = if is_png || is_mvt {
+    let cache_control = if is_mvt {
         "public, max-age=300, s-maxage=1800, stale-while-revalidate=86400"
     } else {
         "public, max-age=120, s-maxage=300, stale-while-revalidate=900"
     };
-    let empty_as_204 = is_mvt || is_png;
     let cache_key = format!("tile:{z}:{x}:{y}:{fmt}:{carrier}:{network}:{radio}:{min_samples}:{limit}");
 
     if state.cache.get(&cache_key).is_none() {
-        let margin_deg = if is_png { tile_margin_degrees(z) } else { 0.0 };
         let fetched = match state
             .store
-            .query_tile_cells(z, x, y, &carrier, &network, &radio, limit, is_mvt, margin_deg)
+            .query_tile_cells(z, x, y, &carrier, &network, &radio, limit)
             .await
         {
             Ok(Some(v)) => v,
@@ -891,10 +877,8 @@ async fn api_signal_tile(
         };
         let (grid_deg, rows) = fetched;
         let geo = build_geojson_from_rows(rows, &carrier, min_samples, grid_deg);
-        let body_bytes = if is_png {
-            encode_oms_png(z, x, y, &geo.features)
-        } else if is_mvt {
-            encode_oms_tile(z, x, y, grid_deg, &geo.features)
+        let body_bytes = if is_mvt {
+            encode_oms_tile(z, x, y, &geo.features)
         } else if is_json {
             let items: Vec<Value> = geo
                 .features
@@ -933,7 +917,7 @@ async fn api_signal_tile(
             cache_control,
             None,
             Some(("x-oms-tile-zoom", z.to_string())),
-            empty_as_204,
+            is_mvt,
             || body_bytes,
         );
     }
@@ -946,7 +930,7 @@ async fn api_signal_tile(
         cache_control,
         None,
         Some(("x-oms-tile-zoom", z.to_string())),
-        empty_as_204,
+        is_mvt,
         Vec::new,
     )
 }

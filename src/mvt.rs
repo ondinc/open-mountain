@@ -191,15 +191,13 @@ fn encode_layer(
     layer
 }
 
-/// Encodes OMS features as a Mapbox Vector Tile v2.1 binary protobuf:
-/// - Layer `"oms"` (POINT): encoded at all zooms (`z >= 0`), used by globe view, coverage surface, and micro-dots.
-/// - Layer `"oms_grid"` (POLYGON): encoded for `z >= 5`, representing exact non-overlapping grid cells for mesh rendering.
+/// Encodes OMS features as a lean point-only Mapbox Vector Tile v2.1 binary protobuf:
+/// - Layer `"oms"` (POINT): encoded at all zooms (`z >= 0`) with full cell properties.
 /// Returns an empty `Vec<u8>` when there are no features inside the buffered tile bounds.
 pub fn encode_oms_tile(
     z: u8,
     x: u32,
     y: u32,
-    grid_degrees: f64,
     features: &[OmsGeoJsonFeature],
 ) -> Vec<u8> {
     if features.is_empty() {
@@ -211,18 +209,6 @@ pub fn encode_oms_tile(
     let mut pt_values: Vec<MvtValue> = Vec::new();
     let mut pt_val_idx: HashMap<MvtValue, u32> = HashMap::new();
     let mut pt_features: Vec<Vec<u8>> = Vec::with_capacity(features.len());
-
-    let include_grid = z >= 5 && grid_degrees.is_finite() && grid_degrees > 0.0;
-    let half = grid_degrees * 0.5;
-    let mut gr_keys: Vec<&'static str> = Vec::with_capacity(14);
-    let mut gr_key_idx: HashMap<&'static str, u32> = HashMap::with_capacity(14);
-    let mut gr_values: Vec<MvtValue> = Vec::new();
-    let mut gr_val_idx: HashMap<MvtValue, u32> = HashMap::new();
-    let mut gr_features: Vec<Vec<u8>> = if include_grid {
-        Vec::with_capacity(features.len())
-    } else {
-        Vec::new()
-    };
 
     for (idx, feat) in features.iter().enumerate() {
         let [lon, lat] = feat.geometry.coordinates;
@@ -244,58 +230,15 @@ pub fn encode_oms_tile(
             write_packed_u32_field(&mut fbuf, 4, &geom);
             pt_features.push(fbuf);
         }
-
-        if include_grid {
-            let (x0, y0) = project_to_tile_px(lon - half, lat + half, z, x, y);
-            let (x1, y1) = project_to_tile_px(lon + half, lat - half, z, x, y);
-            let w = (x1 - x0).max(16);
-            let h = (y1 - y0).max(16);
-            let gx1 = x0 + w;
-            let gy1 = y0 + h;
-            if gx1 < -BUFFER || x0 > EXTENT + BUFFER || gy1 < -BUFFER || y0 > EXTENT + BUFFER {
-                continue;
-            }
-            let tags = push_feature_tags(feat, &mut gr_keys, &mut gr_key_idx, &mut gr_values, &mut gr_val_idx);
-            let mut fbuf = Vec::with_capacity(72);
-            write_tag(&mut fbuf, 1, 0);
-            write_varint(&mut fbuf, (idx as u64) + 1);
-            write_packed_u32_field(&mut fbuf, 2, &tags);
-            // field 3: GeomType POLYGON = 3
-            write_tag(&mut fbuf, 3, 0);
-            write_varint(&mut fbuf, 3);
-            // Clockwise exterior ring in screen coords (+y down):
-            // MoveTo(1)=9, (x0,y0), LineTo(3)=(3<<3)|2=26, (+w,0), (0,+h), (-w,0), ClosePath(1)=(1<<3)|7=15
-            let geom = [
-                9u32,
-                zigzag(x0 as i64) as u32,
-                zigzag(y0 as i64) as u32,
-                26u32,
-                zigzag(w as i64) as u32,
-                zigzag(0) as u32,
-                zigzag(0) as u32,
-                zigzag(h as i64) as u32,
-                zigzag((-w) as i64) as u32,
-                zigzag(0) as u32,
-                15u32,
-            ];
-            write_packed_u32_field(&mut fbuf, 4, &geom);
-            gr_features.push(fbuf);
-        }
     }
 
-    if pt_features.is_empty() && gr_features.is_empty() {
+    if pt_features.is_empty() {
         return Vec::new();
     }
 
-    let mut tile = Vec::with_capacity((pt_features.len() + gr_features.len()) * 64 + 256);
-    if !pt_features.is_empty() {
-        let layer = encode_layer("oms", &pt_features, &pt_keys, &pt_values);
-        write_bytes_field(&mut tile, 3, &layer);
-    }
-    if !gr_features.is_empty() {
-        let layer = encode_layer("oms_grid", &gr_features, &gr_keys, &gr_values);
-        write_bytes_field(&mut tile, 3, &layer);
-    }
+    let mut tile = Vec::with_capacity(pt_features.len() * 64 + 128);
+    let layer = encode_layer("oms", &pt_features, &pt_keys, &pt_values);
+    write_bytes_field(&mut tile, 3, &layer);
     tile
 }
 
@@ -342,27 +285,27 @@ mod tests {
 
     #[test]
     fn empty_features_returns_empty_vec() {
-        assert!(encode_oms_tile(13, 7186, 3244, 0.001, &[]).is_empty());
+        assert!(encode_oms_tile(13, 7186, 3244, &[]).is_empty());
     }
 
     #[test]
-    fn encodes_dual_layer_at_z13_and_point_only_at_z3() {
-        let bytes = encode_oms_tile(13, 7186, 3244, 0.001, &[sample_kyoto()]);
+    fn encodes_point_only_oms_layer() {
+        let bytes = encode_oms_tile(13, 7186, 3244, &[sample_kyoto()]);
         assert!(!bytes.is_empty());
         assert!(bytes.windows(3).any(|w| w == b"oms"));
-        assert!(bytes.windows(8).any(|w| w == b"oms_grid"));
+        assert!(!bytes.windows(8).any(|w| w == b"oms_grid"));
         assert!(bytes.windows(18).any(|w| w == b"oms:350262:1357985"));
         // Negative sint64 zigzag(-89) = 177 = [0xb1, 0x01] after field 6 tag (0x30)
         assert!(bytes.windows(3).any(|w| w == [0x30, 0xb1, 0x01]));
 
-        // Low zoom z=3 emits only point layer "oms" (no "oms_grid")
-        let low = encode_oms_tile(3, 7, 3, 1.0, &[sample_kyoto()]);
+        // Low zoom z=3 also emits point layer "oms"
+        let low = encode_oms_tile(3, 7, 3, &[sample_kyoto()]);
         assert!(!low.is_empty());
         assert!(low.windows(3).any(|w| w == b"oms"));
         assert!(!low.windows(8).any(|w| w == b"oms_grid"));
 
         // Out-of-bounds tile returns empty
-        let far = encode_oms_tile(13, 0, 0, 0.001, &[sample_kyoto()]);
+        let far = encode_oms_tile(13, 0, 0, &[sample_kyoto()]);
         assert!(far.is_empty());
     }
 }

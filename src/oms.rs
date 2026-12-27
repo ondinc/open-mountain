@@ -480,20 +480,6 @@ pub fn select_rollup_for_zoom(z: u8) -> Option<(i32, f64)> {
     }
 }
 
-pub fn select_mvt_rollup_for_zoom(z: u8) -> Option<(i32, f64)> {
-    if z <= 4 {
-        Some((2, 1.0))
-    } else if z <= 7 {
-        Some((5, 0.1))
-    } else if z <= 10 {
-        Some((8, 0.01))
-    } else if z <= 13 {
-        Some((11, 0.001))
-    } else {
-        None
-    }
-}
-
 pub fn parse_bbox(raw: Option<&str>) -> Option<(f64, f64, f64, f64)> {
     let s = raw?.trim();
     if s.is_empty() {
