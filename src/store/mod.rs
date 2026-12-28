@@ -363,62 +363,99 @@ impl Store {
         let radius_idx = radius_idx.clamp(100, 5_000);
         let candidates = match self {
             Self::Postgres(pool) => {
-                let rows = sqlx::query(
+                // Fast pre-filter using zoom=5 (0.1° ≈ 11km) rollup buckets so we only inspect
+                // genuinely sparse regions instead of scanning millions of dense mountain rows.
+                let sparse_boxes: Vec<(i32, i32)> = sqlx::query(
                     r#"
-                    SELECT
-                      c.source_id, c.lat_idx, c.lon_idx, c.carrier, c.period_month,
-                      c.sample_count, c.reachable_count, c.offline_count,
-                      c.level_sum, c.level_count, c.dbm_sum, c.dbm_count,
-                      c.rtt_ms_sum, c.rtt_count,
-                      c.radio_5g_count, c.radio_lte_count, c.radio_ltem_count, c.radio_3g_count,
-                      c.last_observed_date
-                    FROM signal_cells c
-                    WHERE c.source_id = $1
-                      AND c.reachable_count = 0
-                      AND c.sample_count <= $2
-                      AND NOT EXISTS (
-                        SELECT 1 FROM signal_cells n
-                        WHERE n.lat_idx BETWEEN c.lat_idx - $3 AND c.lat_idx + $3
-                          AND n.lon_idx BETWEEN c.lon_idx - $3 AND c.lon_idx + $3
-                          AND NOT (
-                            n.source_id = c.source_id
-                            AND n.lat_idx = c.lat_idx
-                            AND n.lon_idx = c.lon_idx
-                            AND n.carrier = c.carrier
-                            AND n.period_month = c.period_month
-                          )
-                      )
-                    ORDER BY c.last_observed_date DESC, c.lat_idx ASC, c.lon_idx ASC
+                    SELECT lat_idx, lon_idx
+                    FROM signal_tile_rollups
+                    WHERE zoom = 5
+                    GROUP BY lat_idx, lon_idx
+                    HAVING SUM(reachable_count) = 0 AND SUM(sample_count) <= $1
                     "#,
                 )
-                .bind(source_id)
                 .bind(max_samples)
-                .bind(radius_idx)
                 .fetch_all(pool)
-                .await?;
-                rows.into_iter()
-                    .map(|r| PruneCandidateRow {
-                        source_id: r.get("source_id"),
-                        lat_idx: r.get("lat_idx"),
-                        lon_idx: r.get("lon_idx"),
-                        carrier: r.get("carrier"),
-                        period_month: r.get("period_month"),
-                        sample_count: r.get("sample_count"),
-                        reachable_count: r.get("reachable_count"),
-                        offline_count: r.get("offline_count"),
-                        level_sum: r.get("level_sum"),
-                        level_count: r.get("level_count"),
-                        dbm_sum: r.get("dbm_sum"),
-                        dbm_count: r.get("dbm_count"),
-                        rtt_ms_sum: r.get("rtt_ms_sum"),
-                        rtt_count: r.get("rtt_count"),
-                        radio_5g_count: r.get("radio_5g_count"),
-                        radio_lte_count: r.get("radio_lte_count"),
-                        radio_ltem_count: r.get("radio_ltem_count"),
-                        radio_3g_count: r.get("radio_3g_count"),
-                        last_observed_date: r.get("last_observed_date"),
-                    })
-                    .collect::<Vec<_>>()
+                .await?
+                .into_iter()
+                .map(|r| (r.get::<i32, _>("lat_idx"), r.get::<i32, _>("lon_idx")))
+                .collect();
+
+                let mut box_candidates = Vec::new();
+                for (r_lat, r_lon) in sparse_boxes {
+                    let min_lat = r_lat - 500;
+                    let max_lat = r_lat + 499;
+                    let min_lon = r_lon - 500;
+                    let max_lon = r_lon + 499;
+                    let rows = sqlx::query(
+                        r#"
+                        SELECT
+                          c.source_id, c.lat_idx, c.lon_idx, c.carrier, c.period_month,
+                          c.sample_count, c.reachable_count, c.offline_count,
+                          c.level_sum, c.level_count, c.dbm_sum, c.dbm_count,
+                          c.rtt_ms_sum, c.rtt_count,
+                          c.radio_5g_count, c.radio_lte_count, c.radio_ltem_count, c.radio_3g_count,
+                          c.last_observed_date
+                        FROM signal_cells c
+                        WHERE c.source_id = $1
+                          AND c.lat_idx BETWEEN $2 AND $3
+                          AND c.lon_idx BETWEEN $4 AND $5
+                          AND c.reachable_count = 0
+                          AND c.sample_count <= $6
+                          AND NOT EXISTS (
+                            SELECT 1 FROM signal_cells n
+                            WHERE n.lat_idx BETWEEN c.lat_idx - $7 AND c.lat_idx + $7
+                              AND n.lon_idx BETWEEN c.lon_idx - $7 AND c.lon_idx + $7
+                              AND NOT (
+                                n.source_id = c.source_id
+                                AND n.lat_idx = c.lat_idx
+                                AND n.lon_idx = c.lon_idx
+                                AND n.carrier = c.carrier
+                                AND n.period_month = c.period_month
+                              )
+                          )
+                        "#,
+                    )
+                    .bind(source_id)
+                    .bind(min_lat)
+                    .bind(max_lat)
+                    .bind(min_lon)
+                    .bind(max_lon)
+                    .bind(max_samples)
+                    .bind(radius_idx)
+                    .fetch_all(pool)
+                    .await?;
+                    for r in rows {
+                        box_candidates.push(PruneCandidateRow {
+                            source_id: r.get("source_id"),
+                            lat_idx: r.get("lat_idx"),
+                            lon_idx: r.get("lon_idx"),
+                            carrier: r.get("carrier"),
+                            period_month: r.get("period_month"),
+                            sample_count: r.get("sample_count"),
+                            reachable_count: r.get("reachable_count"),
+                            offline_count: r.get("offline_count"),
+                            level_sum: r.get("level_sum"),
+                            level_count: r.get("level_count"),
+                            dbm_sum: r.get("dbm_sum"),
+                            dbm_count: r.get("dbm_count"),
+                            rtt_ms_sum: r.get("rtt_ms_sum"),
+                            rtt_count: r.get("rtt_count"),
+                            radio_5g_count: r.get("radio_5g_count"),
+                            radio_lte_count: r.get("radio_lte_count"),
+                            radio_ltem_count: r.get("radio_ltem_count"),
+                            radio_3g_count: r.get("radio_3g_count"),
+                            last_observed_date: r.get("last_observed_date"),
+                        });
+                    }
+                }
+                box_candidates.sort_by(|a, b| {
+                    b.last_observed_date
+                        .cmp(&a.last_observed_date)
+                        .then_with(|| a.lat_idx.cmp(&b.lat_idx))
+                        .then_with(|| a.lon_idx.cmp(&b.lon_idx))
+                });
+                box_candidates
             }
             Self::Sqlite(pool) => {
                 let rows = sqlx::query(
