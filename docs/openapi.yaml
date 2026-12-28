@@ -532,6 +532,29 @@ paths:
         "404":
           description: Issuer not found or inactive
 
+  /api/v1/admin/maintenance/prune-isolated-offline:
+    post:
+      tags: [Admin]
+      summary: Dry-run or delete isolated low-sample offline cells (e.g. airborne flight artifacts)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sourceId: { type: string, default: ibuki-ltem }
+                maxSamples: { type: integer, minimum: 1, maximum: 5, default: 2 }
+                radiusDeg: { type: number, minimum: 0.01, maximum: 0.5, default: 0.09 }
+                dryRun: { type: boolean, default: true }
+      responses:
+        "200":
+          description: Prune report with matchedCells, deletedCells, updatedRollups, deletedRollups, and sampleMatches
+        "401":
+          description: Bearer admin token required
+
   /openapi.yaml:
     get:
       tags: [Meta]
@@ -564,10 +587,11 @@ components:
         timestampMs: { type: number }
         observedDate: { type: string }
         carrier: { type: string }
-        radio: { type: string, enum: [5g, lte, 3g, none, unknown] }
+        radio: { type: string, enum: [5g, lte, lte-m, 3g, none, unknown] }
         dbm: { type: number, minimum: -140, maximum: -44 }
         level: { type: number, minimum: 0, maximum: 4 }
         rttMs: { type: number, minimum: 0, maximum: 60000 }
+        altitudeM: { type: number, description: "Optional GPS/barometric altitude in meters (used for airborne filtering)" }
     SignalCellDeltaInput:
       type: object
       required: [latIdx, lonIdx, carrier, sampleCount, reachableCount]

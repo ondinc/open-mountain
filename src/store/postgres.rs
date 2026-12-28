@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use chrono::Utc;
 use sqlx::{PgPool, Row};
 
@@ -8,8 +10,21 @@ use crate::oms::{
 use super::{merge_signal_deltas, seed_omb_issuers, SeedConfig, Store, StoreError};
 
 pub(super) async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(), StoreError> {
-    let stmts = [
-        r#"CREATE TABLE IF NOT EXISTS sources (
+    // Query catalog metadata first so restarts on an already-initialized DB
+    // acquire zero DDL locks (ALTER TABLE ... ADD COLUMN IF NOT EXISTS still
+    // takes ACCESS EXCLUSIVE in PostgreSQL even when the column already exists).
+    let existing_tables: HashSet<String> = sqlx::query_scalar(
+        "SELECT tablename FROM pg_tables WHERE schemaname = 'public'",
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .collect();
+
+    let tables = [
+        (
+            "sources",
+            r#"CREATE TABLE IF NOT EXISTS sources (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
             kind TEXT NOT NULL,
@@ -18,7 +33,10 @@ pub(super) async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(
             status TEXT NOT NULL DEFAULT 'active',
             created_at TEXT NOT NULL
         )"#,
-        r#"CREATE TABLE IF NOT EXISTS signal_cells (
+        ),
+        (
+            "signal_cells",
+            r#"CREATE TABLE IF NOT EXISTS signal_cells (
             source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
             lat_idx INTEGER NOT NULL,
             lon_idx INTEGER NOT NULL,
@@ -41,10 +59,10 @@ pub(super) async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(
             updated_at TEXT NOT NULL,
             PRIMARY KEY (source_id, lat_idx, lon_idx, carrier, period_month)
         )"#,
-        "CREATE INDEX IF NOT EXISTS signal_cells_grid_idx ON signal_cells (lat_idx, lon_idx)",
-        "CREATE INDEX IF NOT EXISTS signal_cells_carrier_idx ON signal_cells (carrier, sample_count)",
-        "CREATE INDEX IF NOT EXISTS signal_cells_source_idx ON signal_cells (source_id)",
-        r#"CREATE TABLE IF NOT EXISTS signal_tile_rollups (
+        ),
+        (
+            "signal_tile_rollups",
+            r#"CREATE TABLE IF NOT EXISTS signal_tile_rollups (
             zoom INTEGER NOT NULL,
             source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
             lat_idx INTEGER NOT NULL,
@@ -68,9 +86,10 @@ pub(super) async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(
             updated_at TEXT NOT NULL,
             PRIMARY KEY (zoom, source_id, lat_idx, lon_idx, carrier, period_month)
         )"#,
-        "CREATE INDEX IF NOT EXISTS signal_tile_rollups_grid_idx ON signal_tile_rollups (zoom, lat_idx, lon_idx)",
-        "CREATE INDEX IF NOT EXISTS signal_tile_rollups_source_idx ON signal_tile_rollups (source_id)",
-        r#"CREATE TABLE IF NOT EXISTS partner_applications (
+        ),
+        (
+            "partner_applications",
+            r#"CREATE TABLE IF NOT EXISTS partner_applications (
             id BIGSERIAL PRIMARY KEY,
             org_name TEXT NOT NULL,
             kind TEXT NOT NULL,
@@ -81,14 +100,20 @@ pub(super) async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(
             status TEXT NOT NULL DEFAULT 'pending',
             created_at TEXT NOT NULL
         )"#,
-        r#"CREATE TABLE IF NOT EXISTS federation_feeds (
+        ),
+        (
+            "federation_feeds",
+            r#"CREATE TABLE IF NOT EXISTS federation_feeds (
             source_id TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
             feed_url TEXT NOT NULL,
             last_synced_at TEXT,
             last_status TEXT,
             last_cell_count BIGINT NOT NULL DEFAULT 0
         )"#,
-        r#"CREATE TABLE IF NOT EXISTS omb_issuers (
+        ),
+        (
+            "omb_issuers",
+            r#"CREATE TABLE IF NOT EXISTS omb_issuers (
             issuer_id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
             website_url TEXT,
@@ -101,7 +126,10 @@ pub(super) async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         )"#,
-        r#"CREATE TABLE IF NOT EXISTS omb_sightings (
+        ),
+        (
+            "omb_sightings",
+            r#"CREATE TABLE IF NOT EXISTS omb_sightings (
             seq BIGSERIAL PRIMARY KEY,
             issuer_id TEXT NOT NULL REFERENCES omb_issuers(issuer_id) ON DELETE CASCADE,
             eid_hex TEXT NOT NULL,
@@ -114,30 +142,51 @@ pub(super) async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(
             received_at TEXT NOT NULL,
             expires_at TEXT NOT NULL
         )"#,
-        "CREATE INDEX IF NOT EXISTS omb_sightings_issuer_seq_idx ON omb_sightings (issuer_id, seq)",
-        "CREATE INDEX IF NOT EXISTS omb_sightings_expires_idx ON omb_sightings (expires_at)",
+        ),
     ];
-    for s in stmts {
-        sqlx::query(s).execute(pool).await?;
+    for (table_name, create_sql) in tables {
+        if !existing_tables.contains(table_name) {
+            sqlx::query(create_sql).execute(pool).await?;
+        }
     }
-    sqlx::query("ALTER TABLE signal_cells ADD COLUMN IF NOT EXISTS radio_ltem_count BIGINT NOT NULL DEFAULT 0")
-        .execute(pool)
-        .await?;
-    sqlx::query("ALTER TABLE signal_tile_rollups ADD COLUMN IF NOT EXISTS radio_ltem_count BIGINT NOT NULL DEFAULT 0")
-        .execute(pool)
-        .await?;
-    sqlx::query("ALTER TABLE signal_cells ADD COLUMN IF NOT EXISTS period_month TEXT NOT NULL DEFAULT ''")
-        .execute(pool)
-        .await?;
-    sqlx::query("ALTER TABLE signal_tile_rollups ADD COLUMN IF NOT EXISTS period_month TEXT NOT NULL DEFAULT ''")
-        .execute(pool)
-        .await?;
-    sqlx::query("UPDATE signal_cells SET period_month = SUBSTRING(last_observed_date FROM 1 FOR 7) WHERE period_month = ''")
-        .execute(pool)
-        .await?;
-    sqlx::query("UPDATE signal_tile_rollups SET period_month = SUBSTRING(last_observed_date FROM 1 FOR 7) WHERE period_month = ''")
-        .execute(pool)
-        .await?;
+
+    // Fetch columns after CREATE TABLE so brand-new tables don't trigger redundant ALTER/UPDATE.
+    let existing_cols: HashSet<(String, String)> = sqlx::query(
+        "SELECT table_name, column_name FROM information_schema.columns \
+         WHERE table_schema = 'public' AND table_name IN ('signal_cells', 'signal_tile_rollups')",
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|r| (r.get::<String, _>("table_name"), r.get::<String, _>("column_name")))
+    .collect();
+
+    if !existing_cols.contains(&("signal_cells".to_string(), "radio_ltem_count".to_string())) {
+        sqlx::query("ALTER TABLE signal_cells ADD COLUMN IF NOT EXISTS radio_ltem_count BIGINT NOT NULL DEFAULT 0")
+            .execute(pool)
+            .await?;
+    }
+    if !existing_cols.contains(&("signal_tile_rollups".to_string(), "radio_ltem_count".to_string())) {
+        sqlx::query("ALTER TABLE signal_tile_rollups ADD COLUMN IF NOT EXISTS radio_ltem_count BIGINT NOT NULL DEFAULT 0")
+            .execute(pool)
+            .await?;
+    }
+
+    let mut cells_added_period = false;
+    if !existing_cols.contains(&("signal_cells".to_string(), "period_month".to_string())) {
+        sqlx::query("ALTER TABLE signal_cells ADD COLUMN IF NOT EXISTS period_month TEXT NOT NULL DEFAULT ''")
+            .execute(pool)
+            .await?;
+        cells_added_period = true;
+    }
+    let mut rollups_added_period = false;
+    if !existing_cols.contains(&("signal_tile_rollups".to_string(), "period_month".to_string())) {
+        sqlx::query("ALTER TABLE signal_tile_rollups ADD COLUMN IF NOT EXISTS period_month TEXT NOT NULL DEFAULT ''")
+            .execute(pool)
+            .await?;
+        rollups_added_period = true;
+    }
+
     let cells_pk_has_period: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM pg_index i
            JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
@@ -145,6 +194,11 @@ pub(super) async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(
     )
     .fetch_one(pool)
     .await?;
+    if cells_added_period || cells_pk_has_period == 0 {
+        sqlx::query("UPDATE signal_cells SET period_month = SUBSTRING(last_observed_date FROM 1 FOR 7) WHERE period_month = ''")
+            .execute(pool)
+            .await?;
+    }
     if cells_pk_has_period == 0 {
         tracing::info!("Upgrading signal_cells primary key to include period_month");
         sqlx::query(
@@ -153,6 +207,7 @@ pub(super) async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(
         .execute(pool)
         .await?;
     }
+
     let rollups_pk_has_period: i64 = sqlx::query_scalar(
         r#"SELECT COUNT(*) FROM pg_index i
            JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
@@ -160,6 +215,11 @@ pub(super) async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(
     )
     .fetch_one(pool)
     .await?;
+    if rollups_added_period || rollups_pk_has_period == 0 {
+        sqlx::query("UPDATE signal_tile_rollups SET period_month = SUBSTRING(last_observed_date FROM 1 FOR 7) WHERE period_month = ''")
+            .execute(pool)
+            .await?;
+    }
     if rollups_pk_has_period == 0 {
         tracing::info!("Upgrading signal_tile_rollups primary key to include period_month");
         sqlx::query(
@@ -168,20 +228,66 @@ pub(super) async fn init_postgres(pool: &PgPool, seeds: &SeedConfig) -> Result<(
         .execute(pool)
         .await?;
     }
-    for idx_sql in [
-        "CREATE INDEX IF NOT EXISTS signal_cells_grid_period_idx ON signal_cells (lat_idx, lon_idx, period_month)",
-        "CREATE INDEX IF NOT EXISTS signal_cells_period_idx ON signal_cells (period_month)",
-        "CREATE INDEX IF NOT EXISTS signal_tile_rollups_grid_period_idx ON signal_tile_rollups (zoom, lat_idx, lon_idx, period_month)",
-        "CREATE INDEX IF NOT EXISTS signal_tile_rollups_period_idx ON signal_tile_rollups (period_month)",
-    ] {
-        sqlx::query(idx_sql).execute(pool).await?;
+
+    let existing_indexes: HashSet<String> = sqlx::query_scalar(
+        "SELECT indexname FROM pg_indexes WHERE schemaname = 'public'",
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .collect();
+
+    let indexes = [
+        (
+            "signal_cells_grid_idx",
+            "CREATE INDEX IF NOT EXISTS signal_cells_grid_idx ON signal_cells (lat_idx, lon_idx)",
+        ),
+        (
+            "signal_cells_carrier_idx",
+            "CREATE INDEX IF NOT EXISTS signal_cells_carrier_idx ON signal_cells (carrier, sample_count)",
+        ),
+        (
+            "signal_cells_source_idx",
+            "CREATE INDEX IF NOT EXISTS signal_cells_source_idx ON signal_cells (source_id)",
+        ),
+        (
+            "signal_cells_grid_period_idx",
+            "CREATE INDEX IF NOT EXISTS signal_cells_grid_period_idx ON signal_cells (lat_idx, lon_idx, period_month)",
+        ),
+        (
+            "signal_cells_period_idx",
+            "CREATE INDEX IF NOT EXISTS signal_cells_period_idx ON signal_cells (period_month)",
+        ),
+        (
+            "signal_tile_rollups_grid_idx",
+            "CREATE INDEX IF NOT EXISTS signal_tile_rollups_grid_idx ON signal_tile_rollups (zoom, lat_idx, lon_idx)",
+        ),
+        (
+            "signal_tile_rollups_source_idx",
+            "CREATE INDEX IF NOT EXISTS signal_tile_rollups_source_idx ON signal_tile_rollups (source_id)",
+        ),
+        (
+            "signal_tile_rollups_grid_period_idx",
+            "CREATE INDEX IF NOT EXISTS signal_tile_rollups_grid_period_idx ON signal_tile_rollups (zoom, lat_idx, lon_idx, period_month)",
+        ),
+        (
+            "signal_tile_rollups_period_idx",
+            "CREATE INDEX IF NOT EXISTS signal_tile_rollups_period_idx ON signal_tile_rollups (period_month)",
+        ),
+        (
+            "omb_sightings_issuer_seq_idx",
+            "CREATE INDEX IF NOT EXISTS omb_sightings_issuer_seq_idx ON omb_sightings (issuer_id, seq)",
+        ),
+        (
+            "omb_sightings_expires_idx",
+            "CREATE INDEX IF NOT EXISTS omb_sightings_expires_idx ON omb_sightings (expires_at)",
+        ),
+    ];
+    for (idx_name, idx_sql) in indexes {
+        if !existing_indexes.contains(idx_name) {
+            sqlx::query(idx_sql).execute(pool).await?;
+        }
     }
-    sqlx::query("UPDATE signal_cells SET last_observed_date = to_char(CURRENT_DATE, 'YYYY-MM-DD') WHERE last_observed_date > to_char(CURRENT_DATE, 'YYYY-MM-DD')")
-        .execute(pool)
-        .await?;
-    sqlx::query("UPDATE signal_tile_rollups SET last_observed_date = to_char(CURRENT_DATE, 'YYYY-MM-DD') WHERE last_observed_date > to_char(CURRENT_DATE, 'YYYY-MM-DD')")
-        .execute(pool)
-        .await?;
 
     let now_iso = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     sqlx::query(
