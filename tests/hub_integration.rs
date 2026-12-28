@@ -1881,6 +1881,51 @@ async fn test_period_filter_monthly_buckets_and_admin_clear() {
     let sig_html = String::from_utf8(body_bytes(sig_resp).await.to_vec()).unwrap();
     assert!(sig_html.contains("data-local-time="));
     assert!(sig_html.contains("window.__omnFormatLocalTime"));
+    assert!(sig_html.contains("id=\"oms-live-strip\""));
+    assert!(sig_html.contains("id=\"live-sparkline\""));
+    assert!(sig_html.contains("id=\"live-toggle-btn\""));
+
+    let live_json = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/oms/live")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(live_json["windowMinutes"].as_i64(), Some(60));
+    assert_eq!(live_json["buckets"].as_array().map(|a| a.len()), Some(60));
+    assert!(live_json["samplesLastHour"].as_i64().unwrap_or(0) > 0);
+    let first_recent = &live_json["recent"][0];
+    let r_lat = first_recent["lat"].as_f64().unwrap();
+    let r_lon = first_recent["lon"].as_f64().unwrap();
+    // Quantized to 0.1° cell centers (e.g. .05 / .15 / .25...)
+    let lat_tenths = ((r_lat * 100.0).round() as i64).abs() % 10;
+    let lon_tenths = ((r_lon * 100.0).round() as i64).abs() % 10;
+    assert_eq!(lat_tenths, 5, "expected coarse 0.1° lat center, got {r_lat}");
+    assert_eq!(lon_tenths, 5, "expected coarse 0.1° lon center, got {r_lon}");
+
+    let stream_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/oms/stream")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stream_resp.status(), StatusCode::OK);
+    let ct = stream_resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(ct.starts_with("text/event-stream"), "unexpected content-type: {ct}");
 
     let stats_old = body_json(
         app.clone()

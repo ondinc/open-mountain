@@ -18,6 +18,7 @@ use crate::omb::{
     ValidatedOmbSighting, OMB_DEFAULT_TTL_HOURS, OMB_ENC_SCHEME, OMB_SANDBOX_ISSUER_ID,
     OMB_SANDBOX_KEY_ID, OMB_SANDBOX_PUBLIC_KEY_B64, OMB_SPEC_VERSION,
 };
+use crate::live::RecentLiveCellRow;
 use crate::oms::{
     rollup_bucket_index, select_rollup_for_zoom, tile_to_bbox,
     ContributorSummary, HubStats, QueryFilters, RawCellRow, SignalCellDelta, OMS_GRID_DEGREES,
@@ -87,6 +88,7 @@ pub struct SeedConfig {
 #[derive(Debug, Clone)]
 pub struct SourceAuthRecord {
     pub id: String,
+    pub kind: String,
     pub api_key_hash: String,
     pub status: String,
 }
@@ -609,13 +611,14 @@ impl Store {
     }
 
     pub async fn list_auth_sources(&self) -> Result<Vec<SourceAuthRecord>, StoreError> {
-        let sql = "SELECT id, api_key_hash, status FROM sources WHERE api_key_hash IS NOT NULL";
+        let sql = "SELECT id, kind, api_key_hash, status FROM sources WHERE api_key_hash IS NOT NULL";
         let rows = match self {
             Self::Postgres(pool) => {
                 let r = sqlx::query(sql).fetch_all(pool).await?;
                 r.into_iter()
                     .map(|row| SourceAuthRecord {
                         id: row.get("id"),
+                        kind: row.get("kind"),
                         api_key_hash: row.get("api_key_hash"),
                         status: row.get("status"),
                     })
@@ -626,6 +629,7 @@ impl Store {
                 r.into_iter()
                     .map(|row| SourceAuthRecord {
                         id: row.get("id"),
+                        kind: row.get("kind"),
                         api_key_hash: row.get("api_key_hash"),
                         status: row.get("status"),
                     })
@@ -633,6 +637,101 @@ impl Store {
             }
         };
         Ok(rows)
+    }
+
+    pub async fn recent_live_cells(
+        &self,
+        current_ym: &str,
+        since_iso: &str,
+        limit: i64,
+    ) -> Result<Vec<RecentLiveCellRow>, StoreError> {
+        let limit = limit.clamp(1, 10_000);
+        match self {
+            Self::Postgres(pool) => {
+                let rows = sqlx::query(
+                    r#"
+                    SELECT
+                      c.lat_idx, c.lon_idx,
+                      c.sample_count, c.reachable_count, c.offline_count,
+                      c.level_sum, c.level_count,
+                      c.radio_5g_count, c.radio_lte_count, c.radio_ltem_count, c.radio_3g_count,
+                      s.kind, c.updated_at
+                    FROM signal_cells c
+                    JOIN sources s ON s.id = c.source_id
+                    WHERE s.status = 'active'
+                      AND c.period_month = $1
+                      AND c.updated_at >= $2
+                    ORDER BY c.updated_at DESC
+                    LIMIT $3
+                    "#,
+                )
+                .bind(current_ym)
+                .bind(since_iso)
+                .bind(limit)
+                .fetch_all(pool)
+                .await?;
+                Ok(rows
+                    .into_iter()
+                    .map(|r| RecentLiveCellRow {
+                        lat_idx: r.get("lat_idx"),
+                        lon_idx: r.get("lon_idx"),
+                        sample_count: r.get("sample_count"),
+                        reachable_count: r.get("reachable_count"),
+                        offline_count: r.get("offline_count"),
+                        level_sum: r.get("level_sum"),
+                        level_count: r.get("level_count"),
+                        radio_5g_count: r.get("radio_5g_count"),
+                        radio_lte_count: r.get("radio_lte_count"),
+                        radio_ltem_count: r.get("radio_ltem_count"),
+                        radio_3g_count: r.get("radio_3g_count"),
+                        source_kind: r.get("kind"),
+                        updated_at: r.get("updated_at"),
+                    })
+                    .collect())
+            }
+            Self::Sqlite(pool) => {
+                let rows = sqlx::query(
+                    r#"
+                    SELECT
+                      c.lat_idx, c.lon_idx,
+                      c.sample_count, c.reachable_count, c.offline_count,
+                      c.level_sum, c.level_count,
+                      c.radio_5g_count, c.radio_lte_count, c.radio_ltem_count, c.radio_3g_count,
+                      s.kind, c.updated_at
+                    FROM signal_cells c
+                    JOIN sources s ON s.id = c.source_id
+                    WHERE s.status = 'active'
+                      AND c.period_month = ?
+                      AND c.updated_at >= ?
+                    ORDER BY c.updated_at DESC
+                    LIMIT ?
+                    "#,
+                )
+                .bind(current_ym)
+                .bind(since_iso)
+                .bind(limit)
+                .fetch_all(pool)
+                .await?;
+                Ok(rows
+                    .into_iter()
+                    .map(|r| RecentLiveCellRow {
+                        lat_idx: r.get("lat_idx"),
+                        lon_idx: r.get("lon_idx"),
+                        sample_count: r.get("sample_count"),
+                        reachable_count: r.get("reachable_count"),
+                        offline_count: r.get("offline_count"),
+                        level_sum: r.get("level_sum"),
+                        level_count: r.get("level_count"),
+                        radio_5g_count: r.get("radio_5g_count"),
+                        radio_lte_count: r.get("radio_lte_count"),
+                        radio_ltem_count: r.get("radio_ltem_count"),
+                        radio_3g_count: r.get("radio_3g_count"),
+                        source_kind: r.get("kind"),
+                        updated_at: r.get("updated_at"),
+                    })
+                    .collect())
+            }
+        }
     }
 
     pub async fn source_exists(&self, id: &str) -> Result<bool, StoreError> {

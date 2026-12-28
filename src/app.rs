@@ -1,3 +1,4 @@
+use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -5,6 +6,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
@@ -12,10 +14,12 @@ use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::RwLock;
 
 use crate::batcher::{OmbWriteBatcher, OmsWriteBatcher};
 use crate::cache::{client_accepts_gzip, etag_matches, MemoryRateLimiter, SnapshotCache};
+use crate::live::OmsLiveHub;
 use crate::mvt::encode_oms_tile;
 use crate::omb::{
     decode_sealed_len, is_valid_raw_x25519_key_b64, normalize_eid_hex, normalize_issuer_id,
@@ -98,6 +102,7 @@ pub struct AppState {
     pub cache: SnapshotCache,
     pub oms_batcher: OmsWriteBatcher,
     pub omb_batcher: OmbWriteBatcher,
+    pub live_hub: Arc<OmsLiveHub>,
     pub spot_limiter: MemoryRateLimiter,
     pub apply_limiter: MemoryRateLimiter,
     pub omb_sandbox_limiter: MemoryRateLimiter,
@@ -114,13 +119,15 @@ pub struct AppState {
 impl AppState {
     pub fn new(store: Store, config: AppConfig) -> Self {
         let cache = SnapshotCache::new(4096, Duration::from_secs(300));
-        let oms_batcher = OmsWriteBatcher::spawn(store.clone(), cache.clone());
+        let live_hub = Arc::new(OmsLiveHub::new());
+        let oms_batcher = OmsWriteBatcher::spawn(store.clone(), cache.clone(), live_hub.clone());
         let omb_batcher = OmbWriteBatcher::spawn(store.clone());
         Self {
             store,
             cache,
             oms_batcher,
             omb_batcher,
+            live_hub,
             spot_limiter: MemoryRateLimiter::new(
                 config.spot_rate_limit_per_min,
                 Duration::from_secs(60),
@@ -267,6 +274,7 @@ impl AppState {
     }
 
     pub async fn warm_caches(&self) {
+        self.live_hub.hydrate_from_store(&self.store).await;
         let base_url = self
             .public_base_url
             .as_deref()
@@ -399,6 +407,14 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/v1/oms/tiles/{z}/{x}/{y_fmt}",
             get(api_signal_tile).options(options_open_data),
+        )
+        .route(
+            "/api/v1/oms/live",
+            get(api_oms_live).options(options_open_data),
+        )
+        .route(
+            "/api/v1/oms/stream",
+            get(api_oms_stream).options(options_open_data),
         )
         .route(
             "/api/v1/stats",
@@ -1601,6 +1617,70 @@ struct StatsQuery {
     to: Option<String>,
 }
 
+async fn api_oms_live(State(state): State<AppState>) -> Response {
+    let snap = state.live_hub.snapshot();
+    let body = serde_json::to_value(snap).unwrap_or_else(|_| json!({ "error": "serialize failed" }));
+    let mut resp = json_with_oms(StatusCode::OK, body);
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
+}
+
+async fn api_oms_stream(State(state): State<AppState>) -> Response {
+    let (rx, guard) = state.live_hub.subscribe();
+    let initial = state.live_hub.snapshot();
+    let live_hub = state.live_hub.clone();
+
+    let stream = futures_util::stream::unfold(
+        (Some(initial), rx, guard, live_hub),
+        |(mut init_opt, mut rx, guard, live_hub)| async move {
+            if let Some(snap) = init_opt.take() {
+                let data = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
+                return Some((
+                    Ok::<Event, Infallible>(Event::default().event("snapshot").data(data)),
+                    (None, rx, guard, live_hub),
+                ));
+            }
+            match rx.recv().await {
+                Ok(env) => {
+                    let data = serde_json::to_string(&env).unwrap_or_else(|_| "{}".to_string());
+                    Some((
+                        Ok::<Event, Infallible>(Event::default().event("pulse").data(data)),
+                        (None, rx, guard, live_hub),
+                    ))
+                }
+                Err(RecvError::Lagged(_)) => {
+                    let snap = live_hub.snapshot();
+                    let data = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_string());
+                    Some((
+                        Ok::<Event, Infallible>(Event::default().event("snapshot").data(data)),
+                        (None, rx, guard, live_hub),
+                    ))
+                }
+                Err(RecvError::Closed) => None,
+            }
+        },
+    );
+
+    let sse = Sse::new(stream).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(15))
+            .text("ping"),
+    );
+    let mut resp = sse.into_response();
+    let headers = resp.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    headers.insert(
+        header::HeaderName::from_static("x-accel-buffering"),
+        HeaderValue::from_static("no"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    resp
+}
+
 async fn api_stats(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1793,7 +1873,11 @@ async fn api_signal_ingest(
         );
     }
 
-    let updated_cells = match state.oms_batcher.submit(matched.id.clone(), all_deltas).await {
+    let updated_cells = match state
+        .oms_batcher
+        .submit(matched.id.clone(), matched.kind.clone(), all_deltas)
+        .await
+    {
         Ok(c) => c,
         Err(e) => return json_with_oms(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e })),
     };
@@ -1886,7 +1970,7 @@ async fn api_spot_report(
         .map(|d| format!("oms:{}:{}", d.lat_idx, d.lon_idx));
     let updated_cells = match state
         .oms_batcher
-        .submit("community-spot".to_string(), deltas)
+        .submit("community-spot".to_string(), "community".to_string(), deltas)
         .await
     {
         Ok(c) => c,

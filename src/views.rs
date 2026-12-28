@@ -694,6 +694,20 @@ pub fn render_signal_hub_page(
           <button type="button" id="map-fullscreen-btn" class="btn-map-fs" aria-pressed="false">{fs_open}</button>
         </div>
       </div>
+      <div id="oms-live-strip" class="live-strip" aria-label="Live telemetry">
+        <div class="live-left">
+          <span class="live-badge"><span id="live-dot" class="live-dot"></span>LIVE</span>
+          <span class="live-metric"><strong id="live-rate">0.0</strong> <span class="muted">samples/min</span></span>
+          <span class="live-metric muted" id="live-hour-total">· 0 / 1h</span>
+        </div>
+        <div id="live-sparkline" class="live-sparkline" role="img" aria-label="{live_spark_aria}"></div>
+        <div class="live-right">
+          <button type="button" id="live-ticker" class="live-ticker" title="{live_ticker_tip}" disabled>
+            <span class="muted">{live_waiting}</span>
+          </button>
+          <button type="button" id="live-toggle-btn" class="live-toggle" aria-pressed="true">{live_toggle_lbl}</button>
+        </div>
+      </div>
       <div class="map-fs-overlay" aria-label="Fullscreen controls">
         <button type="button" id="map-fs-close-btn" class="fs-pill fs-pill-primary">{fs_close}</button>
         <button type="button" id="map-fs-filter-btn" class="fs-pill" aria-expanded="false" aria-controls="map-controls-panel">{fs_filter}</button>
@@ -910,6 +924,10 @@ curl "{ndjson_url}?bbox=7.5,45.9,8.1,46.2&amp;stream=1"</code></pre>
         fs_l_weak = tx(locale, "弱", "Weak"),
         fs_l_vweak = tx(locale, "極弱", "Poor"),
         fs_l_off = tx(locale, "圏外", "Off"),
+        live_spark_aria = tx(locale, "直近60分間の受信量推移", "Received samples per minute over the last 60 minutes"),
+        live_ticker_tip = tx(locale, "クリックして約10km圏のエリアへ移動（個人位置はぼかし済み）", "Click to fly to the ~10km coarse region (exact location is blurred)"),
+        live_waiting = tx(locale, "受信待機中…", "Waiting for signal…"),
+        live_toggle_lbl = tx(locale, "ライブ", "Live"),
         cells = fmt_num(stats.total_cells),
         samples = fmt_num(stats.total_samples),
         net_all = tx(locale, "すべて", "All"),
@@ -978,6 +996,12 @@ curl "{ndjson_url}?bbox=7.5,45.9,8.1,46.2&amp;stream=1"</code></pre>
         "initialCenter": initial_center,
         "fsOpenLabel": tx(locale, "全画面", "Fullscreen"),
         "fsCloseLabel": tx(locale, "閉じる", "Exit"),
+        "liveWaiting": tx(locale, "受信待機中…", "Waiting for signal…"),
+        "livePaused": tx(locale, "一時停止中", "Live paused"),
+        "liveAreaHint": tx(locale, "~10km", "~10km"),
+        "liveJustNow": tx(locale, "たった今", "just now"),
+        "liveSecAgo": tx(locale, "秒前", "s ago"),
+        "liveMinAgo": tx(locale, "分前", "m ago"),
     });
     let extra_script = format!(
         "</script><script src=\"https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js\"></script><script src=\"https://cdn.jsdelivr.net/npm/maplibre-contour@0.2.0/dist/index.min.js\"></script><script>window.__OMS_PAGE_CFG__={cfg_json};{SIGNAL_PAGE_JS}"

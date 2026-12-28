@@ -328,6 +328,25 @@ paths:
                     nullable: true
                     description: Latest cell update timestamp in UTC (ISO 8601 / RFC 3339)
 
+  /api/v1/oms/live:
+    get:
+      tags: [OMS Read]
+      summary: Anonymous 60-minute live telemetry snapshot (0.1° coarse regions)
+      responses:
+        "200":
+          description: Minute-bucket sparkline series and recent 0.1° (~10km) pulse events
+
+  /api/v1/oms/stream:
+    get:
+      tags: [OMS Read]
+      summary: Server-Sent Events stream of anonymous 0.1° (~10km) signal pulses
+      responses:
+        "200":
+          description: SSE stream emitting initial `snapshot` and live `pulse` events
+          content:
+            text/event-stream:
+              schema: { type: string }
+
   /api/v1/contributors:
     get:
       tags: [OMS Read]

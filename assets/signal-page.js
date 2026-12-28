@@ -486,6 +486,7 @@
     ensureTerrainDemSource();
     ensureTopoOverlays();
     ensureOmsLayers();
+    ensureLivePulseLayers();
     syncTerrainForPitch();
   });
 
@@ -832,4 +833,352 @@
       if (msg) { msg.className = 'msg msg-err'; msg.textContent = err.message || 'Failed'; }
     }
   });
+
+  // Live Telemetry Strip (Plan A) + 10km-Blurred Map Ripple Pulses (Plan B)
+  var liveStripEl = document.getElementById('oms-live-strip');
+  var liveDotEl = document.getElementById('live-dot');
+  var liveRateEl = document.getElementById('live-rate');
+  var liveHourEl = document.getElementById('live-hour-total');
+  var liveSparkEl = document.getElementById('live-sparkline');
+  var liveTickerEl = document.getElementById('live-ticker');
+  var liveToggleBtn = document.getElementById('live-toggle-btn');
+
+  var PULSE_DURATION_MS = 1800;
+  var PULSE_STATIC_MS = 1600;
+  var MAX_ACTIVE_PULSES = 24;
+  var liveEnabled = true;
+  var liveEventSource = null;
+  var liveBuckets = [];
+  var liveLastPulse = null;
+  var liveLastStatsRefreshAt = 0;
+  var activePulses = [];
+  var pulseRafId = null;
+  var replayTimers = [];
+  var reducedMotionMq = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+
+  function prefersReducedMotion() {
+    return !!(reducedMotionMq && reducedMotionMq.matches);
+  }
+
+  function pulseColor(status) {
+    if (status === 'offline') return isDark() ? '#ef4444' : '#dc2626';
+    if (status === 'weak') return isDark() ? '#f59e0b' : '#d97706';
+    return isDark() ? '#22c55e' : '#16a34a';
+  }
+
+  function bucketTone(b) {
+    if (!b || !b.samples) return '';
+    if (b.offline > b.good && b.offline >= b.weak) return 'is-offline';
+    if (b.weak > b.good) return 'is-weak';
+    return 'is-good';
+  }
+
+  function ensureLivePulseLayers() {
+    try {
+      if (!map.getSource('oms-live-pulses')) {
+        map.addSource('oms-live-pulses', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: [] }
+        });
+      }
+      if (!map.getLayer('oms-live-pulse-ring')) {
+        map.addLayer({
+          id: 'oms-live-pulse-ring',
+          type: 'circle',
+          source: 'oms-live-pulses',
+          paint: {
+            'circle-radius': ['get', 'ringRadius'],
+            'circle-color': 'rgba(0,0,0,0)',
+            'circle-stroke-width': 2,
+            'circle-stroke-color': ['get', 'color'],
+            'circle-stroke-opacity': ['get', 'ringOpacity'],
+            'circle-pitch-alignment': 'map'
+          }
+        });
+      }
+      if (!map.getLayer('oms-live-pulse-core')) {
+        map.addLayer({
+          id: 'oms-live-pulse-core',
+          type: 'circle',
+          source: 'oms-live-pulses',
+          paint: {
+            'circle-radius': ['get', 'coreRadius'],
+            'circle-color': ['get', 'color'],
+            'circle-opacity': ['get', 'coreOpacity'],
+            'circle-pitch-alignment': 'map'
+          }
+        });
+      }
+    } catch (e) {}
+  }
+
+  function updatePulseSource(features) {
+    var src = map.getSource('oms-live-pulses');
+    if (src && typeof src.setData === 'function') {
+      src.setData({ type: 'FeatureCollection', features: features });
+    }
+  }
+
+  function stepPulses(now) {
+    var reduced = prefersReducedMotion();
+    var duration = reduced ? PULSE_STATIC_MS : PULSE_DURATION_MS;
+    var next = [];
+    var features = [];
+
+    for (var i = 0; i < activePulses.length; i += 1) {
+      var p = activePulses[i];
+      var t = (now - p.startedAt) / duration;
+      if (t >= 1) continue;
+      if (t < 0) t = 0;
+      next.push(p);
+
+      var col = pulseColor(p.status);
+      var ringRadius, ringOpacity, coreRadius, coreOpacity;
+      if (reduced) {
+        ringRadius = 10;
+        ringOpacity = (1 - t) * 0.55;
+        coreRadius = 4;
+        coreOpacity = (1 - t) * 0.65;
+      } else {
+        var ease = 1 - Math.pow(1 - t, 3);
+        ringRadius = 5 + ease * p.maxRadius;
+        ringOpacity = (1 - t) * 0.85;
+        coreRadius = 3.5 + (1 - t) * 1.5;
+        coreOpacity = (1 - t) * 0.9;
+      }
+      features.push({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
+        properties: {
+          color: col,
+          ringRadius: ringRadius,
+          ringOpacity: Math.max(0, ringOpacity),
+          coreRadius: coreRadius,
+          coreOpacity: Math.max(0, coreOpacity)
+        }
+      });
+    }
+
+    activePulses = next;
+    updatePulseSource(features);
+
+    if (activePulses.length > 0 && liveEnabled) {
+      pulseRafId = requestAnimationFrame(stepPulses);
+    } else {
+      pulseRafId = null;
+    }
+  }
+
+  function spawnPulse(ev) {
+    if (!liveEnabled || !ev || document.hidden) return;
+    var lat = Number(ev.lat);
+    var lon = Number(ev.lon);
+    if (!isFinite(lat) || !isFinite(lon)) return;
+    var samples = Number(ev.samples || 1);
+    var maxRadius = Math.min(34, 14 + Math.log(samples + 1) * 4.5);
+    activePulses.push({
+      lat: lat,
+      lon: lon,
+      status: ev.status || 'good',
+      maxRadius: maxRadius,
+      startedAt: performance.now()
+    });
+    if (activePulses.length > MAX_ACTIVE_PULSES) {
+      activePulses.splice(0, activePulses.length - MAX_ACTIVE_PULSES);
+    }
+    if (!pulseRafId) {
+      pulseRafId = requestAnimationFrame(stepPulses);
+    }
+  }
+
+  function clearAllPulses() {
+    for (var i = 0; i < replayTimers.length; i += 1) {
+      clearTimeout(replayTimers[i]);
+    }
+    replayTimers = [];
+    activePulses = [];
+    if (pulseRafId) {
+      cancelAnimationFrame(pulseRafId);
+      pulseRafId = null;
+    }
+    updatePulseSource([]);
+  }
+
+  function renderSparkline() {
+    if (!liveSparkEl) return;
+    var maxSamples = 1;
+    for (var i = 0; i < liveBuckets.length; i += 1) {
+      if ((liveBuckets[i].samples || 0) > maxSamples) maxSamples = liveBuckets[i].samples;
+    }
+    var frag = document.createDocumentFragment();
+    for (var j = 0; j < liveBuckets.length; j += 1) {
+      var b = liveBuckets[j];
+      var s = Number(b.samples || 0);
+      var scale = s > 0 ? Math.max(0.18, Math.pow(s / maxSamples, 0.72)) : 0.09;
+      var bar = document.createElement('span');
+      bar.className = 'spark-bar' + (s > 0 ? ' ' + bucketTone(b) : '');
+      bar.style.transform = 'scaleY(' + scale.toFixed(3) + ')';
+      var tLabel = b.minuteEpoch ? new Date(b.minuteEpoch * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+      bar.title = (tLabel ? tLabel + ' · ' : '') + s.toLocaleString() + ' samples';
+      frag.appendChild(bar);
+    }
+    liveSparkEl.innerHTML = '';
+    liveSparkEl.appendChild(frag);
+  }
+
+  function formatCoordLabel(lat, lon) {
+    var ns = lat >= 0 ? 'N' : 'S';
+    var ew = lon >= 0 ? 'E' : 'W';
+    return Math.abs(lat).toFixed(1) + '°' + ns + ' ' + Math.abs(lon).toFixed(1) + '°' + ew;
+  }
+
+  function formatRelTime(tsMs) {
+    if (!tsMs) return '';
+    var diffSec = Math.max(0, Math.floor((Date.now() - tsMs) / 1000));
+    if (diffSec < 5) return cfg.liveJustNow || 'just now';
+    if (diffSec < 60) return diffSec + (cfg.liveSecAgo || 's ago');
+    var diffMin = Math.floor(diffSec / 60);
+    return diffMin + (cfg.liveMinAgo || 'm ago');
+  }
+
+  function renderTicker() {
+    if (!liveTickerEl) return;
+    if (!liveEnabled) {
+      liveTickerEl.disabled = true;
+      liveTickerEl.innerHTML = '<span class="muted">' + escapeHtml(cfg.livePaused || 'Live paused') + '</span>';
+      return;
+    }
+    if (!liveLastPulse) {
+      liveTickerEl.disabled = true;
+      liveTickerEl.innerHTML = '<span class="muted">' + escapeHtml(cfg.liveWaiting || 'Waiting for signal…') + '</span>';
+      return;
+    }
+    var p = liveLastPulse;
+    var netTag = p.network === 'ltem' ? 'LTE-M' : (p.radio && p.radio !== 'unknown' ? String(p.radio).toUpperCase() : 'CELL');
+    var text = '+' + Number(p.cells || 1).toLocaleString() + ' cells · '
+      + netTag + ' · '
+      + formatCoordLabel(Number(p.lat || 0), Number(p.lon || 0))
+      + ' (' + (cfg.liveAreaHint || '~10km') + ') · '
+      + formatRelTime(Number(p.tsMs || 0));
+    liveTickerEl.disabled = false;
+    liveTickerEl.textContent = text;
+  }
+
+  function updateMetrics(rate, hourTotal) {
+    if (liveRateEl) liveRateEl.textContent = Number(rate || 0).toFixed(1);
+    if (liveHourEl) liveHourEl.textContent = '· ' + Number(hourTotal || 0).toLocaleString() + ' / 1h';
+  }
+
+  function pingLiveDot() {
+    if (!liveDotEl || !liveEnabled || prefersReducedMotion()) return;
+    liveDotEl.classList.remove('is-ping');
+    void liveDotEl.offsetWidth;
+    liveDotEl.classList.add('is-ping');
+  }
+
+  function applyBucketUpdate(bucket) {
+    if (!bucket || !bucket.minuteEpoch) return;
+    if (!liveBuckets.length) {
+      liveBuckets.push(bucket);
+      return;
+    }
+    var last = liveBuckets[liveBuckets.length - 1];
+    if (last.minuteEpoch === bucket.minuteEpoch) {
+      liveBuckets[liveBuckets.length - 1] = bucket;
+    } else if (bucket.minuteEpoch > last.minuteEpoch) {
+      liveBuckets.push(bucket);
+      while (liveBuckets.length > 60) liveBuckets.shift();
+    }
+  }
+
+  function connectLiveStream() {
+    if (!liveStripEl || typeof EventSource === 'undefined' || liveEventSource || !liveEnabled) return;
+    var es = new EventSource('/api/v1/oms/stream');
+    liveEventSource = es;
+
+    es.addEventListener('snapshot', function (ev) {
+      try {
+        var snap = JSON.parse(ev.data);
+        if (Array.isArray(snap.buckets)) liveBuckets = snap.buckets.slice(-60);
+        updateMetrics(snap.samplesPerMin, snap.samplesLastHour);
+        renderSparkline();
+        if (Array.isArray(snap.recent) && snap.recent.length > 0) {
+          liveLastPulse = snap.recent[0];
+          renderTicker();
+          // Stagger-replay up to 5 recent pulses so the globe immediately feels alive
+          var replayCount = Math.min(5, snap.recent.length);
+          for (var i = 0; i < replayCount; i += 1) {
+            (function (item, delayMs) {
+              var tid = setTimeout(function () { spawnPulse(item); }, delayMs);
+              replayTimers.push(tid);
+            })(snap.recent[i], 350 + i * 450);
+          }
+        } else {
+          renderTicker();
+        }
+      } catch (e) {}
+    });
+
+    es.addEventListener('pulse', function (ev) {
+      try {
+        var env = JSON.parse(ev.data);
+        if (env.currentBucket) applyBucketUpdate(env.currentBucket);
+        updateMetrics(env.samplesPerMin, env.samplesLastHour);
+        renderSparkline();
+        if (env.pulse) {
+          liveLastPulse = env.pulse;
+          renderTicker();
+          pingLiveDot();
+          spawnPulse(env.pulse);
+        }
+        var nowMs = Date.now();
+        if (nowMs - liveLastStatsRefreshAt > 30000) {
+          liveLastStatsRefreshAt = nowMs;
+          refreshStats();
+        }
+      } catch (e) {}
+    });
+  }
+
+  function disconnectLiveStream() {
+    if (liveEventSource) {
+      try { liveEventSource.close(); } catch (e) {}
+      liveEventSource = null;
+    }
+  }
+
+  liveTickerEl?.addEventListener('click', function () {
+    if (!liveLastPulse) return;
+    var targetZoom = Math.min(Math.max(map.getZoom(), 9.5), 10.5);
+    map.flyTo({
+      center: [Number(liveLastPulse.lon), Number(liveLastPulse.lat)],
+      zoom: targetZoom,
+      duration: prefersReducedMotion() ? 0 : 900
+    });
+  });
+
+  liveToggleBtn?.addEventListener('click', function () {
+    liveEnabled = !liveEnabled;
+    liveToggleBtn.setAttribute('aria-pressed', liveEnabled ? 'true' : 'false');
+    if (liveStripEl) liveStripEl.classList.toggle('is-paused', !liveEnabled);
+    if (liveEnabled) {
+      renderTicker();
+      connectLiveStream();
+    } else {
+      disconnectLiveStream();
+      clearAllPulses();
+      renderTicker();
+    }
+  });
+
+  setInterval(function () {
+    if (liveEnabled && liveLastPulse && !document.hidden) renderTicker();
+  }, 5000);
+
+  window.addEventListener('pagehide', disconnectLiveStream);
+  window.addEventListener('beforeunload', disconnectLiveStream);
+
+  if (liveStripEl) {
+    connectLiveStream();
+  }
 })();

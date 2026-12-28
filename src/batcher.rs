@@ -1,8 +1,10 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use tokio::sync::{mpsc, oneshot};
 
 use crate::cache::SnapshotCache;
+use crate::live::OmsLiveHub;
 use crate::omb::{OmbIngestResult, ValidatedOmbSighting};
 use crate::oms::SignalCellDelta;
 use crate::store::Store;
@@ -11,6 +13,7 @@ type CellBucketKey = (i32, i32, String, String);
 
 struct OmsWriteJob {
     source_id: String,
+    source_kind: String,
     deltas: Vec<SignalCellDelta>,
     reply: oneshot::Sender<Result<usize, String>>,
 }
@@ -21,7 +24,7 @@ pub struct OmsWriteBatcher {
 }
 
 impl OmsWriteBatcher {
-    pub fn spawn(store: Store, cache: SnapshotCache) -> Self {
+    pub fn spawn(store: Store, cache: SnapshotCache, live_hub: Arc<OmsLiveHub>) -> Self {
         let (tx, mut rx) = mpsc::channel::<OmsWriteJob>(4096);
         tokio::spawn(async move {
             while let Some(first) = rx.recv().await {
@@ -38,12 +41,14 @@ impl OmsWriteBatcher {
                 }
 
                 // Coalesce duplicate (source_id, lat_idx, lon_idx, carrier, period_month) deltas across concurrent requests.
-                let mut by_source: HashMap<String, HashMap<CellBucketKey, SignalCellDelta>> =
+                let mut by_source: HashMap<String, (String, HashMap<CellBucketKey, SignalCellDelta>)> =
                     HashMap::new();
                 let mut reply_counts: Vec<usize> = Vec::with_capacity(jobs.len());
                 for job in &jobs {
                     reply_counts.push(job.deltas.len());
-                    let map = by_source.entry(job.source_id.clone()).or_default();
+                    let (_, map) = by_source
+                        .entry(job.source_id.clone())
+                        .or_insert_with(|| (job.source_kind.clone(), HashMap::new()));
                     for d in &job.deltas {
                         let key = (d.lat_idx, d.lon_idx, d.carrier.clone(), d.period_month.clone());
                         map.entry(key)
@@ -54,13 +59,16 @@ impl OmsWriteBatcher {
 
                 let mut flush_err: Option<String> = None;
                 let mut any_written = false;
-                for (source_id, delta_map) in by_source {
+                for (source_id, (source_kind, delta_map)) in by_source {
                     let merged: Vec<SignalCellDelta> = delta_map.into_values().collect();
                     if merged.is_empty() {
                         continue;
                     }
                     match store.upsert_cell_deltas(&source_id, &merged).await {
-                        Ok(_) => any_written = true,
+                        Ok(_) => {
+                            any_written = true;
+                            live_hub.record_batch(&source_kind, &merged);
+                        }
                         Err(err) => {
                             flush_err = Some(err.to_string());
                             break;
@@ -85,11 +93,17 @@ impl OmsWriteBatcher {
         Self { tx }
     }
 
-    pub async fn submit(&self, source_id: String, deltas: Vec<SignalCellDelta>) -> Result<usize, String> {
+    pub async fn submit(
+        &self,
+        source_id: String,
+        source_kind: String,
+        deltas: Vec<SignalCellDelta>,
+    ) -> Result<usize, String> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(OmsWriteJob {
                 source_id,
+                source_kind,
                 deltas,
                 reply: reply_tx,
             })
