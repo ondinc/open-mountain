@@ -20,9 +20,9 @@ use crate::omb::{
 };
 use crate::live::RecentLiveCellRow;
 use crate::oms::{
-    rollup_bucket_index, select_rollup_for_zoom, tile_to_bbox,
+    grid_cell_center, rollup_bucket_index, select_rollup_for_zoom, tile_to_bbox,
     ContributorSummary, HubStats, QueryFilters, RawCellRow, SignalCellDelta, OMS_GRID_DEGREES,
-    OMS_LICENSE, OMS_SPEC_VERSION,
+    OMS_LICENSE, OMS_SPEC_VERSION, ROLLUP_ZOOMS,
 };
 
 #[derive(Debug, Error)]
@@ -77,6 +77,93 @@ pub struct SeedIssuer {
     pub is_public_sandbox: bool,
     #[serde(default = "default_active_status")]
     pub status: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IsolatedPruneReport {
+    pub dry_run: bool,
+    pub matched_cells: i64,
+    pub deleted_cells: i64,
+    pub updated_rollups: i64,
+    pub deleted_rollups: i64,
+    pub sample_matches: Vec<serde_json::Value>,
+}
+
+#[derive(Debug, Clone)]
+struct PruneCandidateRow {
+    source_id: String,
+    lat_idx: i32,
+    lon_idx: i32,
+    carrier: String,
+    period_month: String,
+    sample_count: i64,
+    reachable_count: i64,
+    offline_count: i64,
+    level_sum: i64,
+    level_count: i64,
+    dbm_sum: i64,
+    dbm_count: i64,
+    rtt_ms_sum: i64,
+    rtt_count: i64,
+    radio_5g_count: i64,
+    radio_lte_count: i64,
+    radio_ltem_count: i64,
+    radio_3g_count: i64,
+    last_observed_date: String,
+}
+
+#[derive(Default)]
+struct RollupDecrement {
+    sample_count: i64,
+    reachable_count: i64,
+    offline_count: i64,
+    level_sum: i64,
+    level_count: i64,
+    dbm_sum: i64,
+    dbm_count: i64,
+    rtt_ms_sum: i64,
+    rtt_count: i64,
+    radio_5g_count: i64,
+    radio_lte_count: i64,
+    radio_ltem_count: i64,
+    radio_3g_count: i64,
+}
+
+type RollupPruneKey = (i32, String, i32, i32, String, String);
+
+fn build_rollup_decrements(
+    candidates: &[PruneCandidateRow],
+) -> std::collections::HashMap<RollupPruneKey, RollupDecrement> {
+    let mut map: std::collections::HashMap<RollupPruneKey, RollupDecrement> =
+        std::collections::HashMap::new();
+    for c in candidates {
+        for &(zoom, divisor) in ROLLUP_ZOOMS {
+            let key = (
+                zoom,
+                c.source_id.clone(),
+                rollup_bucket_index(c.lat_idx, divisor),
+                rollup_bucket_index(c.lon_idx, divisor),
+                c.carrier.clone(),
+                c.period_month.clone(),
+            );
+            let entry = map.entry(key).or_default();
+            entry.sample_count += c.sample_count;
+            entry.reachable_count += c.reachable_count;
+            entry.offline_count += c.offline_count;
+            entry.level_sum += c.level_sum;
+            entry.level_count += c.level_count;
+            entry.dbm_sum += c.dbm_sum;
+            entry.dbm_count += c.dbm_count;
+            entry.rtt_ms_sum += c.rtt_ms_sum;
+            entry.rtt_count += c.rtt_count;
+            entry.radio_5g_count += c.radio_5g_count;
+            entry.radio_lte_count += c.radio_lte_count;
+            entry.radio_ltem_count += c.radio_ltem_count;
+            entry.radio_3g_count += c.radio_3g_count;
+        }
+    }
+    map
 }
 
 #[derive(Debug, Clone, Default)]
@@ -263,6 +350,312 @@ impl Store {
             }
         };
         Ok(deleted)
+    }
+
+    pub async fn prune_isolated_offline_cells(
+        &self,
+        source_id: &str,
+        max_samples: i64,
+        radius_idx: i32,
+        dry_run: bool,
+    ) -> Result<IsolatedPruneReport, StoreError> {
+        let max_samples = max_samples.clamp(1, 5);
+        let radius_idx = radius_idx.clamp(100, 5_000);
+        let candidates = match self {
+            Self::Postgres(pool) => {
+                let rows = sqlx::query(
+                    r#"
+                    SELECT
+                      c.source_id, c.lat_idx, c.lon_idx, c.carrier, c.period_month,
+                      c.sample_count, c.reachable_count, c.offline_count,
+                      c.level_sum, c.level_count, c.dbm_sum, c.dbm_count,
+                      c.rtt_ms_sum, c.rtt_count,
+                      c.radio_5g_count, c.radio_lte_count, c.radio_ltem_count, c.radio_3g_count,
+                      c.last_observed_date
+                    FROM signal_cells c
+                    WHERE c.source_id = $1
+                      AND c.reachable_count = 0
+                      AND c.sample_count <= $2
+                      AND NOT EXISTS (
+                        SELECT 1 FROM signal_cells n
+                        WHERE n.lat_idx BETWEEN c.lat_idx - $3 AND c.lat_idx + $3
+                          AND n.lon_idx BETWEEN c.lon_idx - $3 AND c.lon_idx + $3
+                          AND NOT (
+                            n.source_id = c.source_id
+                            AND n.lat_idx = c.lat_idx
+                            AND n.lon_idx = c.lon_idx
+                            AND n.carrier = c.carrier
+                            AND n.period_month = c.period_month
+                          )
+                      )
+                    ORDER BY c.last_observed_date DESC, c.lat_idx ASC, c.lon_idx ASC
+                    "#,
+                )
+                .bind(source_id)
+                .bind(max_samples)
+                .bind(radius_idx)
+                .fetch_all(pool)
+                .await?;
+                rows.into_iter()
+                    .map(|r| PruneCandidateRow {
+                        source_id: r.get("source_id"),
+                        lat_idx: r.get("lat_idx"),
+                        lon_idx: r.get("lon_idx"),
+                        carrier: r.get("carrier"),
+                        period_month: r.get("period_month"),
+                        sample_count: r.get("sample_count"),
+                        reachable_count: r.get("reachable_count"),
+                        offline_count: r.get("offline_count"),
+                        level_sum: r.get("level_sum"),
+                        level_count: r.get("level_count"),
+                        dbm_sum: r.get("dbm_sum"),
+                        dbm_count: r.get("dbm_count"),
+                        rtt_ms_sum: r.get("rtt_ms_sum"),
+                        rtt_count: r.get("rtt_count"),
+                        radio_5g_count: r.get("radio_5g_count"),
+                        radio_lte_count: r.get("radio_lte_count"),
+                        radio_ltem_count: r.get("radio_ltem_count"),
+                        radio_3g_count: r.get("radio_3g_count"),
+                        last_observed_date: r.get("last_observed_date"),
+                    })
+                    .collect::<Vec<_>>()
+            }
+            Self::Sqlite(pool) => {
+                let rows = sqlx::query(
+                    r#"
+                    SELECT
+                      c.source_id, c.lat_idx, c.lon_idx, c.carrier, c.period_month,
+                      c.sample_count, c.reachable_count, c.offline_count,
+                      c.level_sum, c.level_count, c.dbm_sum, c.dbm_count,
+                      c.rtt_ms_sum, c.rtt_count,
+                      c.radio_5g_count, c.radio_lte_count, c.radio_ltem_count, c.radio_3g_count,
+                      c.last_observed_date
+                    FROM signal_cells c
+                    WHERE c.source_id = ?
+                      AND c.reachable_count = 0
+                      AND c.sample_count <= ?
+                      AND NOT EXISTS (
+                        SELECT 1 FROM signal_cells n
+                        WHERE n.lat_idx BETWEEN c.lat_idx - ? AND c.lat_idx + ?
+                          AND n.lon_idx BETWEEN c.lon_idx - ? AND c.lon_idx + ?
+                          AND NOT (
+                            n.source_id = c.source_id
+                            AND n.lat_idx = c.lat_idx
+                            AND n.lon_idx = c.lon_idx
+                            AND n.carrier = c.carrier
+                            AND n.period_month = c.period_month
+                          )
+                      )
+                    ORDER BY c.last_observed_date DESC, c.lat_idx ASC, c.lon_idx ASC
+                    "#,
+                )
+                .bind(source_id)
+                .bind(max_samples)
+                .bind(radius_idx)
+                .bind(radius_idx)
+                .bind(radius_idx)
+                .bind(radius_idx)
+                .fetch_all(pool)
+                .await?;
+                rows.into_iter()
+                    .map(|r| PruneCandidateRow {
+                        source_id: r.get("source_id"),
+                        lat_idx: r.get("lat_idx"),
+                        lon_idx: r.get("lon_idx"),
+                        carrier: r.get("carrier"),
+                        period_month: r.get("period_month"),
+                        sample_count: r.get("sample_count"),
+                        reachable_count: r.get("reachable_count"),
+                        offline_count: r.get("offline_count"),
+                        level_sum: r.get("level_sum"),
+                        level_count: r.get("level_count"),
+                        dbm_sum: r.get("dbm_sum"),
+                        dbm_count: r.get("dbm_count"),
+                        rtt_ms_sum: r.get("rtt_ms_sum"),
+                        rtt_count: r.get("rtt_count"),
+                        radio_5g_count: r.get("radio_5g_count"),
+                        radio_lte_count: r.get("radio_lte_count"),
+                        radio_ltem_count: r.get("radio_ltem_count"),
+                        radio_3g_count: r.get("radio_3g_count"),
+                        last_observed_date: r.get("last_observed_date"),
+                    })
+                    .collect::<Vec<_>>()
+            }
+        };
+
+        let sample_matches: Vec<serde_json::Value> = candidates
+            .iter()
+            .take(30)
+            .map(|c| {
+                let [lon, lat] = grid_cell_center(c.lat_idx, c.lon_idx);
+                serde_json::json!({
+                    "lat": lat,
+                    "lon": lon,
+                    "sampleCount": c.sample_count,
+                    "periodMonth": c.period_month,
+                    "lastObservedDate": c.last_observed_date,
+                })
+            })
+            .collect();
+
+        let matched_cells = candidates.len() as i64;
+        if dry_run || candidates.is_empty() {
+            return Ok(IsolatedPruneReport {
+                dry_run,
+                matched_cells,
+                deleted_cells: 0,
+                updated_rollups: 0,
+                deleted_rollups: 0,
+                sample_matches,
+            });
+        }
+
+        let decrements = build_rollup_decrements(&candidates);
+        let mut deleted_cells = 0i64;
+        let mut updated_rollups = 0i64;
+        let mut deleted_rollups = 0i64;
+
+        match self {
+            Self::Postgres(pool) => {
+                let mut tx = pool.begin().await?;
+                for c in &candidates {
+                    let res = sqlx::query(
+                        "DELETE FROM signal_cells WHERE source_id = $1 AND lat_idx = $2 AND lon_idx = $3 AND carrier = $4 AND period_month = $5",
+                    )
+                    .bind(&c.source_id)
+                    .bind(c.lat_idx)
+                    .bind(c.lon_idx)
+                    .bind(&c.carrier)
+                    .bind(&c.period_month)
+                    .execute(&mut *tx)
+                    .await?;
+                    deleted_cells += res.rows_affected() as i64;
+                }
+                for ((zoom, src_id, r_lat, r_lon, carrier, pm), dec) in decrements {
+                    let res = sqlx::query(
+                        r#"
+                        UPDATE signal_tile_rollups SET
+                          sample_count = sample_count - $7,
+                          reachable_count = GREATEST(reachable_count - $8, 0),
+                          offline_count = GREATEST(offline_count - $9, 0),
+                          level_sum = GREATEST(level_sum - $10, 0),
+                          level_count = GREATEST(level_count - $11, 0),
+                          dbm_sum = dbm_sum - $12,
+                          dbm_count = GREATEST(dbm_count - $13, 0),
+                          rtt_ms_sum = GREATEST(rtt_ms_sum - $14, 0),
+                          rtt_count = GREATEST(rtt_count - $15, 0),
+                          radio_5g_count = GREATEST(radio_5g_count - $16, 0),
+                          radio_lte_count = GREATEST(radio_lte_count - $17, 0),
+                          radio_ltem_count = GREATEST(radio_ltem_count - $18, 0),
+                          radio_3g_count = GREATEST(radio_3g_count - $19, 0)
+                        WHERE zoom = $1 AND source_id = $2 AND lat_idx = $3 AND lon_idx = $4 AND carrier = $5 AND period_month = $6
+                        "#,
+                    )
+                    .bind(zoom)
+                    .bind(&src_id)
+                    .bind(r_lat)
+                    .bind(r_lon)
+                    .bind(&carrier)
+                    .bind(&pm)
+                    .bind(dec.sample_count)
+                    .bind(dec.reachable_count)
+                    .bind(dec.offline_count)
+                    .bind(dec.level_sum)
+                    .bind(dec.level_count)
+                    .bind(dec.dbm_sum)
+                    .bind(dec.dbm_count)
+                    .bind(dec.rtt_ms_sum)
+                    .bind(dec.rtt_count)
+                    .bind(dec.radio_5g_count)
+                    .bind(dec.radio_lte_count)
+                    .bind(dec.radio_ltem_count)
+                    .bind(dec.radio_3g_count)
+                    .execute(&mut *tx)
+                    .await?;
+                    updated_rollups += res.rows_affected() as i64;
+                }
+                let del_r = sqlx::query("DELETE FROM signal_tile_rollups WHERE source_id = $1 AND sample_count <= 0")
+                    .bind(source_id)
+                    .execute(&mut *tx)
+                    .await?;
+                deleted_rollups += del_r.rows_affected() as i64;
+                tx.commit().await?;
+            }
+            Self::Sqlite(pool) => {
+                let mut tx = pool.begin().await?;
+                for c in &candidates {
+                    let res = sqlx::query(
+                        "DELETE FROM signal_cells WHERE source_id = ? AND lat_idx = ? AND lon_idx = ? AND carrier = ? AND period_month = ?",
+                    )
+                    .bind(&c.source_id)
+                    .bind(c.lat_idx)
+                    .bind(c.lon_idx)
+                    .bind(&c.carrier)
+                    .bind(&c.period_month)
+                    .execute(&mut *tx)
+                    .await?;
+                    deleted_cells += res.rows_affected() as i64;
+                }
+                for ((zoom, src_id, r_lat, r_lon, carrier, pm), dec) in decrements {
+                    let res = sqlx::query(
+                        r#"
+                        UPDATE signal_tile_rollups SET
+                          sample_count = sample_count - ?,
+                          reachable_count = MAX(reachable_count - ?, 0),
+                          offline_count = MAX(offline_count - ?, 0),
+                          level_sum = MAX(level_sum - ?, 0),
+                          level_count = MAX(level_count - ?, 0),
+                          dbm_sum = dbm_sum - ?,
+                          dbm_count = MAX(dbm_count - ?, 0),
+                          rtt_ms_sum = MAX(rtt_ms_sum - ?, 0),
+                          rtt_count = MAX(rtt_count - ?, 0),
+                          radio_5g_count = MAX(radio_5g_count - ?, 0),
+                          radio_lte_count = MAX(radio_lte_count - ?, 0),
+                          radio_ltem_count = MAX(radio_ltem_count - ?, 0),
+                          radio_3g_count = MAX(radio_3g_count - ?, 0)
+                        WHERE zoom = ? AND source_id = ? AND lat_idx = ? AND lon_idx = ? AND carrier = ? AND period_month = ?
+                        "#,
+                    )
+                    .bind(dec.sample_count)
+                    .bind(dec.reachable_count)
+                    .bind(dec.offline_count)
+                    .bind(dec.level_sum)
+                    .bind(dec.level_count)
+                    .bind(dec.dbm_sum)
+                    .bind(dec.dbm_count)
+                    .bind(dec.rtt_ms_sum)
+                    .bind(dec.rtt_count)
+                    .bind(dec.radio_5g_count)
+                    .bind(dec.radio_lte_count)
+                    .bind(dec.radio_ltem_count)
+                    .bind(dec.radio_3g_count)
+                    .bind(zoom)
+                    .bind(&src_id)
+                    .bind(r_lat)
+                    .bind(r_lon)
+                    .bind(&carrier)
+                    .bind(&pm)
+                    .execute(&mut *tx)
+                    .await?;
+                    updated_rollups += res.rows_affected() as i64;
+                }
+                let del_r = sqlx::query("DELETE FROM signal_tile_rollups WHERE source_id = ? AND sample_count <= 0")
+                    .bind(source_id)
+                    .execute(&mut *tx)
+                    .await?;
+                deleted_rollups += del_r.rows_affected() as i64;
+                tx.commit().await?;
+            }
+        }
+
+        Ok(IsolatedPruneReport {
+            dry_run,
+            matched_cells,
+            deleted_cells,
+            updated_rollups,
+            deleted_rollups,
+            sample_matches,
+        })
     }
 
     pub async fn query_signal_cells(

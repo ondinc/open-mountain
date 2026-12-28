@@ -461,6 +461,10 @@ pub fn build_router(state: AppState) -> Router {
             delete(api_admin_clear_source_cells),
         )
         .route(
+            "/api/v1/admin/maintenance/prune-isolated-offline",
+            post(api_admin_prune_isolated_offline),
+        )
+        .route(
             "/api/v1/admin/federation/sync",
             post(api_admin_federation_sync),
         )
@@ -1961,6 +1965,7 @@ async fn api_spot_report(
             dbm: None,
             level: Some(level),
             rtt_ms: None,
+            altitude_m: None,
         }],
         0.0,
         1,
@@ -2556,6 +2561,62 @@ async fn api_admin_patch_source(
             json_with_oms(StatusCode::OK, json!({ "ok": true, "id": id, "status": status }))
         }
         Ok(false) => json_with_oms(StatusCode::NOT_FOUND, json!({ "error": "Source not found" })),
+        Err(e) => json_with_oms(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() })),
+    }
+}
+
+#[derive(Deserialize)]
+struct PruneIsolatedOfflineBody {
+    #[serde(rename = "sourceId")]
+    source_id: Option<String>,
+    #[serde(rename = "maxSamples")]
+    max_samples: Option<i64>,
+    #[serde(rename = "radiusDeg")]
+    radius_deg: Option<f64>,
+    #[serde(rename = "dryRun")]
+    dry_run: Option<bool>,
+}
+
+async fn api_admin_prune_isolated_offline(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<PruneIsolatedOfflineBody>,
+) -> Response {
+    if let Err(resp) = check_admin_auth(&headers, &state) {
+        return resp;
+    }
+    let Some(source_id) = normalize_source_id(Some(body.source_id.as_deref().unwrap_or("ibuki-ltem"))) else {
+        return json_with_oms(StatusCode::BAD_REQUEST, json!({ "error": "Invalid sourceId" }));
+    };
+    let max_samples = body.max_samples.unwrap_or(2).clamp(1, 5);
+    let radius_deg = body.radius_deg.unwrap_or(0.09).clamp(0.01, 0.5);
+    let radius_idx = (radius_deg * 10_000.0).round() as i32;
+    let dry_run = body.dry_run.unwrap_or(true);
+    match state
+        .store
+        .prune_isolated_offline_cells(&source_id, max_samples, radius_idx, dry_run)
+        .await
+    {
+        Ok(report) => {
+            if !dry_run && report.deleted_cells > 0 {
+                state.cache.invalidate_all();
+            }
+            json_with_oms(
+                StatusCode::OK,
+                json!({
+                    "ok": true,
+                    "sourceId": source_id,
+                    "maxSamples": max_samples,
+                    "radiusDeg": radius_deg,
+                    "dryRun": report.dry_run,
+                    "matchedCells": report.matched_cells,
+                    "deletedCells": report.deleted_cells,
+                    "updatedRollups": report.updated_rollups,
+                    "deletedRollups": report.deleted_rollups,
+                    "sampleMatches": report.sample_matches,
+                }),
+            )
+        }
         Err(e) => json_with_oms(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": e.to_string() })),
     }
 }

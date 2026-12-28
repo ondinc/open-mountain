@@ -19,6 +19,9 @@ pub const SIGNAL_GRID_SCALE: i32 = 10_000; // 0.0001° (~11m lat x ~9m lon aroun
 pub const OMS_GRID_DEGREES: f64 = 1.0 / (SIGNAL_GRID_SCALE as f64);
 pub const DEFAULT_TRIM_RADIUS_M: f64 = 200.0;
 pub const DEFAULT_MAX_PER_CELL: i64 = 3;
+/// Maximum plausible ground speed (360 km/h) so Shinkansen/HSR (~320-350 km/h) is preserved
+/// while commercial aircraft (~450-950 km/h) are filtered out.
+pub const MAX_GROUND_SPEED_MPS: f64 = 100.0;
 pub const MAX_SAMPLES_PER_REQUEST: usize = 5_000;
 pub const MAX_CELLS_PER_REQUEST: usize = 25_000;
 
@@ -49,6 +52,8 @@ pub struct SignalSampleInput {
     pub level: Option<f64>,
     #[serde(rename = "rttMs")]
     pub rtt_ms: Option<f64>,
+    #[serde(rename = "altitudeM", default)]
+    pub altitude_m: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -675,6 +680,17 @@ fn to_safe_i64(value: Option<f64>, min: i64, max: i64) -> Option<i64> {
     Some(rounded)
 }
 
+pub fn is_airborne_sample(speed_mps: Option<f64>, altitude_m: Option<f64>) -> bool {
+    if altitude_m.is_some_and(|a| a.is_finite() && a > 9_000.0) {
+        return true;
+    }
+    if speed_mps.is_some_and(|v| v.is_finite() && v > MAX_GROUND_SPEED_MPS) {
+        return true;
+    }
+    altitude_m.is_some_and(|a| a.is_finite() && a > 4_500.0)
+        && speed_mps.is_some_and(|v| v.is_finite() && v > 28.0)
+}
+
 pub fn aggregate_raw_samples(
     raw_samples: &[SignalSampleInput],
     trim_radius_m: f64,
@@ -688,6 +704,50 @@ pub fn aggregate_raw_samples(
 
     if valid.is_empty() {
         return (Vec::new(), 0, 0);
+    }
+
+    let mut airborne = vec![false; valid.len()];
+    for (idx, s) in valid.iter().enumerate() {
+        if is_airborne_sample(None, s.altitude_m) {
+            airborne[idx] = true;
+        }
+    }
+    let mut ts_indices: Vec<(i64, usize)> = valid
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, s)| {
+            let ms = s.timestamp_ms?;
+            if ms.is_finite() && ms > 1_400_000_000_000.0 {
+                Some((ms.round() as i64, idx))
+            } else {
+                None
+            }
+        })
+        .collect();
+    ts_indices.sort_by_key(|&(ms, _)| ms);
+    for pair in ts_indices.windows(2) {
+        let (t0, i0) = pair[0];
+        let (t1, i1) = pair[1];
+        let dt_sec = (t1 - t0) as f64 / 1000.0;
+        if !(5.0..=3600.0).contains(&dt_sec) {
+            continue;
+        }
+        let s0 = valid[i0];
+        let s1 = valid[i1];
+        let dist_m = haversine_meters(s0.lat, s0.lon, s1.lat, s1.lon);
+        let speed_mps = dist_m / dt_sec;
+        let max_alt = match (s0.altitude_m, s1.altitude_m) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        if (dist_m >= 10_000.0 && speed_mps > MAX_GROUND_SPEED_MPS)
+            || is_airborne_sample(Some(speed_mps), max_alt)
+        {
+            airborne[i0] = true;
+            airborne[i1] = true;
+        }
     }
 
     let start = if trim_radius_m > 0.0 && valid.len() >= 2 {
@@ -705,7 +765,11 @@ pub fn aggregate_raw_samples(
     let mut accepted_samples = 0i64;
     let mut trimmed_samples = 0i64;
 
-    for s in valid {
+    for (idx, s) in valid.into_iter().enumerate() {
+        if airborne[idx] {
+            trimmed_samples += 1;
+            continue;
+        }
         if let Some(st) = start {
             if haversine_meters(st.lat, st.lon, s.lat, s.lon) < trim_radius_m {
                 trimmed_samples += 1;
@@ -1441,5 +1505,50 @@ mod tests {
         assert_eq!(deltas[0].last_observed_date, "2022-05-01");
         assert_eq!(deltas[1].period_month, "2025-04");
         assert_eq!(deltas[1].last_observed_date, "2025-04-12");
+    }
+
+    #[test]
+    fn aircraft_filter_drops_flights_and_preserves_shinkansen_and_everest() {
+        let mk = |lat: f64, lon: f64, ts_sec: i64, alt: Option<f64>| SignalSampleInput {
+            lat,
+            lon,
+            timestamp_ms: Some((ts_sec * 1000) as f64),
+            observed_date: Some("2026-12-28".to_string()),
+            carrier: Some("docomo".to_string()),
+            reachable: false,
+            radio: Some("lte-m".to_string()),
+            dbm: None,
+            level: None,
+            rtt_ms: None,
+            altitude_m: alt,
+        };
+        let t0 = 1_798_416_000i64;
+        // Shinkansen ~300 km/h (0.135 deg lat ≈ 15.0 km in 180s = 83.3 m/s) -> KEEP
+        let (hsr_d, hsr_acc, hsr_trim) =
+            aggregate_raw_samples(&[mk(35.0, 136.0, t0, Some(50.0)), mk(35.135, 136.0, t0 + 180, Some(50.0))], 0.0, 3);
+        assert_eq!(hsr_acc, 2);
+        assert_eq!(hsr_trim, 0);
+        assert_eq!(hsr_d.len(), 2);
+
+        // Everest climber at 8,800m walking ~3 km/h -> KEEP
+        let (ev_d, ev_acc, ev_trim) =
+            aggregate_raw_samples(&[mk(27.988, 86.925, t0, Some(8_800.0)), mk(27.989, 86.925, t0 + 180, Some(8_800.0))], 0.0, 3);
+        assert_eq!(ev_acc, 2);
+        assert_eq!(ev_trim, 0);
+        assert_eq!(ev_d.len(), 2);
+
+        // Airplane ~720 km/h (0.324 deg lat ≈ 36.0 km in 180s = 200 m/s) -> DROP
+        let (flt_d, flt_acc, flt_trim) =
+            aggregate_raw_samples(&[mk(31.60, 131.73, t0, None), mk(31.924, 131.73, t0 + 180, None)], 0.0, 3);
+        assert_eq!(flt_acc, 0);
+        assert_eq!(flt_trim, 2);
+        assert!(flt_d.is_empty());
+
+        // High altitude 10,000m single point -> DROP
+        let (alt_d, alt_acc, alt_trim) =
+            aggregate_raw_samples(&[mk(35.0, 135.0, t0, Some(10_000.0))], 0.0, 3);
+        assert_eq!(alt_acc, 0);
+        assert_eq!(alt_trim, 1);
+        assert!(alt_d.is_empty());
     }
 }

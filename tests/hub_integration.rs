@@ -71,6 +71,7 @@ fn test_aggregate_raw_samples_trims_and_caps() {
             dbm,
             level: None,
             rtt_ms: None,
+            altitude_m: None,
         }
     };
     let samples = vec![
@@ -2057,4 +2058,110 @@ async fn test_seo_ai_discovery_fullscreen_ui_and_umami_embed() {
     assert!(html.contains("map-fs-filter-btn"));
     assert!(html.contains("map-fs-close-btn"));
     assert!(!html.contains("data-region=\"alps\""));
+}
+
+#[tokio::test]
+async fn test_prune_isolated_offline_cells_preserves_ground_clusters() {
+    let store = Store::connect_sqlite(":memory:").await.unwrap();
+    store.init(&empty_seeds()).await.unwrap();
+    let admin_tok = "admin-prune-test-token";
+    let app = build_router(AppState::new(
+        store,
+        AppConfig {
+            admin_token: Some(admin_tok.to_string()),
+            ..Default::default()
+        },
+    ));
+
+    let src = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/sources")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"id":"ibuki-ltem","name":"Trackers","kind":"device"}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    let api_key = src["apiKey"].as_str().unwrap();
+
+    // 1. Isolated airplane offline point in ocean (31.8435, 131.9428)
+    // 2. Trail offline point close to a reachable point (35.0100, 135.7500)
+    // 3. Reachable ground point nearby (35.0150, 135.7550)
+    let r_ing = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/signal/ingest")
+                .header(header::AUTHORIZATION, format!("Bearer {api_key}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "cells": [
+                            {"latIdx":318435,"lonIdx":1319428,"carrier":"unknown","sampleCount":1,"reachableCount":0,"offlineCount":1,"radioLtemCount":1,"periodMonth":"2026-12","lastObservedDate":"2026-12-19"},
+                            {"latIdx":350100,"lonIdx":1357500,"carrier":"unknown","sampleCount":1,"reachableCount":0,"offlineCount":1,"radioLtemCount":1,"periodMonth":"2026-12","lastObservedDate":"2026-12-19"},
+                            {"latIdx":350150,"lonIdx":1357550,"carrier":"unknown","sampleCount":3,"reachableCount":3,"offlineCount":0,"radioLtemCount":3,"periodMonth":"2026-12","lastObservedDate":"2026-12-19"}
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_ing.status(), StatusCode::OK);
+
+    let dry = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/maintenance/prune-isolated-offline")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({"sourceId":"ibuki-ltem","maxSamples":2,"radiusDeg":0.09,"dryRun":true}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(dry["matchedCells"].as_i64(), Some(1));
+    assert_eq!(dry["deletedCells"].as_i64(), Some(0));
+
+    let applied = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/maintenance/prune-isolated-offline")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({"sourceId":"ibuki-ltem","maxSamples":2,"radiusDeg":0.09,"dryRun":false}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(applied["deletedCells"].as_i64(), Some(1));
+    assert_eq!(applied["deletedRollups"].as_i64(), Some(4));
+
+    let stats = body_json(
+        app.clone()
+            .oneshot(Request::builder().uri("/api/v1/stats?period=all").body(Body::empty()).unwrap())
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(stats["totalCells"].as_i64(), Some(2));
+    assert_eq!(stats["totalSamples"].as_i64(), Some(4));
 }
