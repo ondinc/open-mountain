@@ -2165,3 +2165,184 @@ async fn test_prune_isolated_offline_cells_preserves_ground_clusters() {
     assert_eq!(stats["totalCells"].as_i64(), Some(2));
     assert_eq!(stats["totalSamples"].as_i64(), Some(4));
 }
+
+#[tokio::test]
+async fn test_stats_and_contributors_single_pass_and_period_filters() {
+    let store = Store::connect_sqlite(":memory:").await.unwrap();
+    store.init(&empty_seeds()).await.unwrap();
+    let admin_tok = "stats-perf-admin";
+    let state = AppState::new(
+        store.clone(),
+        AppConfig {
+            admin_token: Some(admin_tok.to_string()),
+            ..Default::default()
+        },
+    );
+    let app = build_router(state);
+
+    let phone_src = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/sources")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"id":"phone-src","name":"Phone App","kind":"app"}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    let key_phone = phone_src["apiKey"].as_str().unwrap();
+
+    let ltem_src = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/sources")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"id":"ltem-src","name":"LTE-M Tracker","kind":"device"}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    let key_ltem = ltem_src["apiKey"].as_str().unwrap();
+
+    let _paused_src = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/admin/sources")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_tok}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"id":"paused-src","name":"Paused Src","kind":"app"}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    store.set_source_status("paused-src", "paused").await.unwrap();
+
+    // Cell A (35.0200, 135.7900): smartphone docomo (2 samples, 2024-01) + smartphone au (3 samples, 2026-11) + ltem docomo (4 samples, 2026-11)
+    // Cell B (35.0300, 135.8000): ltem softbank only (5 samples, 2026-11)
+    let phone_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/signal/ingest")
+                .header(header::AUTHORIZATION, format!("Bearer {key_phone}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "cells": [
+                            { "latIdx": 350200, "lonIdx": 1357900, "carrier": "docomo", "sampleCount": 2, "reachableCount": 2, "offlineCount": 0, "radioLteCount": 2, "periodMonth": "2024-01", "lastObservedDate": "2024-01-15" },
+                            { "latIdx": 350200, "lonIdx": 1357900, "carrier": "au", "sampleCount": 3, "reachableCount": 3, "offlineCount": 0, "radio5gCount": 3, "periodMonth": "2026-11", "lastObservedDate": "2026-11-10" }
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(phone_res.status(), StatusCode::OK);
+
+    let ltem_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/signal/ingest")
+                .header(header::AUTHORIZATION, format!("Bearer {key_ltem}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "cells": [
+                            { "latIdx": 350200, "lonIdx": 1357900, "carrier": "docomo", "sampleCount": 4, "reachableCount": 4, "offlineCount": 0, "radioLtemCount": 4, "periodMonth": "2026-11", "lastObservedDate": "2026-11-12" },
+                            { "latIdx": 350300, "lonIdx": 1358000, "carrier": "softbank", "sampleCount": 5, "reachableCount": 5, "offlineCount": 0, "radioLtemCount": 5, "periodMonth": "2026-11", "lastObservedDate": "2026-11-12" }
+                        ]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ltem_res.status(), StatusCode::OK);
+
+    // Verify all-time stats
+    let stats_all = body_json(
+        app.clone()
+            .oneshot(Request::builder().uri("/api/v1/stats?period=all").body(Body::empty()).unwrap())
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(stats_all["totalCells"].as_i64(), Some(2));
+    assert_eq!(stats_all["totalSamples"].as_i64(), Some(14));
+    assert_eq!(stats_all["smartphoneCells"].as_i64(), Some(1));
+    assert_eq!(stats_all["smartphoneSamples"].as_i64(), Some(5));
+    assert_eq!(stats_all["ltemCells"].as_i64(), Some(2));
+    assert_eq!(stats_all["ltemSamples"].as_i64(), Some(9));
+    assert_eq!(stats_all["activeSources"].as_i64(), Some(2));
+    assert_eq!(stats_all["registeredSources"].as_i64(), Some(3));
+    assert_eq!(stats_all["byCarrier"]["docomo"].as_i64(), Some(6));
+    assert_eq!(stats_all["byCarrier"]["softbank"].as_i64(), Some(5));
+    assert_eq!(stats_all["byCarrier"]["au"].as_i64(), Some(3));
+
+    // Verify period-filtered stats (2024-01 only -> phone-src only)
+    let stats_old = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/stats?from=2024-01&to=2024-01")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(stats_old["totalCells"].as_i64(), Some(1));
+    assert_eq!(stats_old["totalSamples"].as_i64(), Some(2));
+    assert_eq!(stats_old["smartphoneCells"].as_i64(), Some(1));
+    assert_eq!(stats_old["ltemCells"].as_i64(), Some(0));
+    assert_eq!(stats_old["activeSources"].as_i64(), Some(1));
+    assert_eq!(stats_old["byCarrier"]["docomo"].as_i64(), Some(2));
+    assert!(stats_old["byCarrier"]["au"].is_null());
+
+    // Verify contributors two-level aggregation
+    let contribs = body_json(
+        app.clone()
+            .oneshot(Request::builder().uri("/api/v1/contributors").body(Body::empty()).unwrap())
+            .await
+            .unwrap(),
+    )
+    .await;
+    let list = contribs["contributors"].as_array().unwrap();
+    assert_eq!(list.len(), 3);
+    assert_eq!(list[0]["id"], "ltem-src");
+    assert_eq!(list[0]["cellCount"].as_i64(), Some(2));
+    assert_eq!(list[0]["sampleCount"].as_i64(), Some(9));
+    assert_eq!(list[1]["id"], "phone-src");
+    assert_eq!(list[1]["cellCount"].as_i64(), Some(1));
+    assert_eq!(list[1]["sampleCount"].as_i64(), Some(5));
+    assert_eq!(list[2]["id"], "community-spot");
+    assert_eq!(list[2]["cellCount"].as_i64(), Some(0));
+    assert_eq!(list[2]["sampleCount"].as_i64(), Some(0));
+}

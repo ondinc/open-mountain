@@ -1,5 +1,7 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use tokio::sync::{mpsc, oneshot};
 
@@ -24,9 +26,15 @@ pub struct OmsWriteBatcher {
 }
 
 impl OmsWriteBatcher {
-    pub fn spawn(store: Store, cache: SnapshotCache, live_hub: Arc<OmsLiveHub>) -> Self {
+    pub fn spawn(
+        store: Store,
+        cache: SnapshotCache,
+        live_hub: Arc<OmsLiveHub>,
+        large_dataset: Arc<AtomicBool>,
+    ) -> Self {
         let (tx, mut rx) = mpsc::channel::<OmsWriteJob>(4096);
         tokio::spawn(async move {
+            let mut last_invalidated: Option<Instant> = None;
             while let Some(first) = rx.recv().await {
                 let mut jobs = vec![first];
                 let mut total_deltas = jobs[0].deltas.len();
@@ -59,14 +67,19 @@ impl OmsWriteBatcher {
 
                 let mut flush_err: Option<String> = None;
                 let mut any_written = false;
+                let mut has_community = false;
                 for (source_id, (source_kind, delta_map)) in by_source {
                     let merged: Vec<SignalCellDelta> = delta_map.into_values().collect();
                     if merged.is_empty() {
                         continue;
                     }
+                    let is_community = source_kind == "community";
                     match store.upsert_cell_deltas(&source_id, &merged).await {
                         Ok(_) => {
                             any_written = true;
+                            if is_community {
+                                has_community = true;
+                            }
                             live_hub.record_batch(&source_kind, &merged);
                         }
                         Err(err) => {
@@ -77,7 +90,13 @@ impl OmsWriteBatcher {
                 }
 
                 if any_written {
-                    cache.invalidate_all();
+                    let is_large = large_dataset.load(Ordering::Acquire);
+                    let cooldown_elapsed =
+                        last_invalidated.is_none_or(|t| t.elapsed() >= Duration::from_secs(60));
+                    if !is_large || has_community || cooldown_elapsed {
+                        cache.invalidate_all();
+                        last_invalidated = Some(Instant::now());
+                    }
                 }
 
                 for (job, count) in jobs.into_iter().zip(reply_counts) {
