@@ -1,5 +1,5 @@
 use std::convert::Infallible;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -11,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use chrono::Utc;
+use dashmap::DashMap;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -83,6 +84,7 @@ const FAVICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0
 #[derive(Clone)]
 pub struct StatsSnapshot {
     pub cache_version: u64,
+    pub admin_epoch: u64,
     pub fetched_at: Instant,
     pub stats: HubStats,
     pub contributors: Vec<ContributorSummary>,
@@ -91,6 +93,7 @@ pub struct StatsSnapshot {
 #[derive(Clone)]
 pub struct PeriodStatsSnapshot {
     pub cache_version: u64,
+    pub admin_epoch: u64,
     pub period_tag: String,
     pub fetched_at: Instant,
     pub stats: HubStats,
@@ -106,10 +109,14 @@ pub struct AppState {
     pub spot_limiter: MemoryRateLimiter,
     pub apply_limiter: MemoryRateLimiter,
     pub omb_sandbox_limiter: MemoryRateLimiter,
+    pub stats_admin_epoch: Arc<AtomicU64>,
+    pub large_dataset: Arc<AtomicBool>,
     pub stats_snapshot: Arc<RwLock<Option<StatsSnapshot>>>,
     pub stats_refreshing: Arc<AtomicBool>,
     pub stats_3y_snapshot: Arc<RwLock<Option<PeriodStatsSnapshot>>>,
     pub stats_3y_refreshing: Arc<AtomicBool>,
+    pub period_stats_cache: Arc<DashMap<String, PeriodStatsSnapshot>>,
+    pub period_stats_refreshing: Arc<DashMap<String, ()>>,
     pub admin_token: Option<String>,
     pub public_base_url: Option<String>,
     pub github_repo_url: String,
@@ -120,7 +127,13 @@ impl AppState {
     pub fn new(store: Store, config: AppConfig) -> Self {
         let cache = SnapshotCache::new(4096, Duration::from_secs(300));
         let live_hub = Arc::new(OmsLiveHub::new());
-        let oms_batcher = OmsWriteBatcher::spawn(store.clone(), cache.clone(), live_hub.clone());
+        let large_dataset = Arc::new(AtomicBool::new(false));
+        let oms_batcher = OmsWriteBatcher::spawn(
+            store.clone(),
+            cache.clone(),
+            live_hub.clone(),
+            large_dataset.clone(),
+        );
         let omb_batcher = OmbWriteBatcher::spawn(store.clone());
         Self {
             store,
@@ -140,10 +153,14 @@ impl AppState {
                 config.omb_sandbox_rate_limit_per_min,
                 Duration::from_secs(60),
             ),
+            stats_admin_epoch: Arc::new(AtomicU64::new(0)),
+            large_dataset,
             stats_snapshot: Arc::new(RwLock::new(None)),
             stats_refreshing: Arc::new(AtomicBool::new(false)),
             stats_3y_snapshot: Arc::new(RwLock::new(None)),
             stats_3y_refreshing: Arc::new(AtomicBool::new(false)),
+            period_stats_cache: Arc::new(DashMap::new()),
+            period_stats_refreshing: Arc::new(DashMap::new()),
             admin_token: config.admin_token.filter(|s| !s.trim().is_empty()),
             public_base_url: config
                 .public_base_url
@@ -158,21 +175,27 @@ impl AppState {
         }
     }
 
+    pub fn bump_stats_admin_epoch(&self) {
+        self.stats_admin_epoch.fetch_add(1, Ordering::AcqRel);
+        self.period_stats_cache.clear();
+    }
+
     pub async fn get_stats_and_contributors(
         &self,
     ) -> Result<(HubStats, Vec<ContributorSummary>), crate::store::StoreError> {
         let current_ver = self.cache.version();
+        let current_epoch = self.stats_admin_epoch.load(Ordering::Acquire);
         {
             let guard = self.stats_snapshot.read().await;
             if let Some(snap) = guard.as_ref() {
-                let fresh = snap.cache_version == current_ver
-                    && snap.fetched_at.elapsed() < Duration::from_secs(60);
-                if fresh {
-                    return Ok((snap.stats.clone(), snap.contributors.clone()));
-                }
-                // On large production datasets (>= 10k cells), serve stale snapshot immediately
-                // and coalesce a single background refresh so visitors never wait on full scans.
                 if snap.stats.total_cells >= 10_000 {
+                    let fresh = snap.admin_epoch == current_epoch
+                        && snap.fetched_at.elapsed() < Duration::from_secs(300);
+                    if fresh {
+                        return Ok((snap.stats.clone(), snap.contributors.clone()));
+                    }
+                    // On large production datasets (>= 10k cells), serve stale snapshot immediately
+                    // and coalesce a single background refresh so visitors never wait on full scans.
                     if self
                         .stats_refreshing
                         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -181,13 +204,18 @@ impl AppState {
                         let state = self.clone();
                         tokio::spawn(async move {
                             let ver = state.cache.version();
+                            let epoch = state.stats_admin_epoch.load(Ordering::Acquire);
                             if let Ok((stats, contributors)) = tokio::try_join!(
                                 state.store.get_hub_stats(),
                                 state.store.list_contributors()
                             ) {
+                                if stats.total_cells >= 10_000 {
+                                    state.large_dataset.store(true, Ordering::Release);
+                                }
                                 let mut w = state.stats_snapshot.write().await;
                                 *w = Some(StatsSnapshot {
                                     cache_version: ver,
+                                    admin_epoch: epoch,
                                     fetched_at: Instant::now(),
                                     stats,
                                     contributors,
@@ -198,6 +226,12 @@ impl AppState {
                     }
                     return Ok((snap.stats.clone(), snap.contributors.clone()));
                 }
+                let fresh = snap.cache_version == current_ver
+                    && snap.admin_epoch == current_epoch
+                    && snap.fetched_at.elapsed() < Duration::from_secs(60);
+                if fresh {
+                    return Ok((snap.stats.clone(), snap.contributors.clone()));
+                }
             }
         }
 
@@ -205,9 +239,13 @@ impl AppState {
             self.store.get_hub_stats(),
             self.store.list_contributors()
         )?;
+        if stats.total_cells >= 10_000 {
+            self.large_dataset.store(true, Ordering::Release);
+        }
         let mut w = self.stats_snapshot.write().await;
         *w = Some(StatsSnapshot {
             cache_version: current_ver,
+            admin_epoch: current_epoch,
             fetched_at: Instant::now(),
             stats: stats.clone(),
             contributors: contributors.clone(),
@@ -218,16 +256,16 @@ impl AppState {
     pub async fn get_default_3y_stats(&self) -> Result<HubStats, crate::store::StoreError> {
         let (pf, pt, ptag) = resolve_period_range(Some("3y"), None, None);
         let current_ver = self.cache.version();
+        let current_epoch = self.stats_admin_epoch.load(Ordering::Acquire);
         {
             let guard = self.stats_3y_snapshot.read().await;
             if let Some(snap) = guard.as_ref() {
-                let fresh = snap.cache_version == current_ver
-                    && snap.period_tag == ptag
-                    && snap.fetched_at.elapsed() < Duration::from_secs(60);
-                if fresh {
-                    return Ok(snap.stats.clone());
-                }
                 if snap.period_tag == ptag && snap.stats.total_cells >= 10_000 {
+                    let fresh = snap.admin_epoch == current_epoch
+                        && snap.fetched_at.elapsed() < Duration::from_secs(300);
+                    if fresh {
+                        return Ok(snap.stats.clone());
+                    }
                     if self
                         .stats_3y_refreshing
                         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -239,14 +277,19 @@ impl AppState {
                         let ptag_bg = ptag.clone();
                         tokio::spawn(async move {
                             let ver = state.cache.version();
+                            let epoch = state.stats_admin_epoch.load(Ordering::Acquire);
                             if let Ok(stats) = state
                                 .store
                                 .get_hub_stats_for_period(pf_bg.as_deref(), pt_bg.as_deref())
                                 .await
                             {
+                                if stats.total_cells >= 10_000 {
+                                    state.large_dataset.store(true, Ordering::Release);
+                                }
                                 let mut w = state.stats_3y_snapshot.write().await;
                                 *w = Some(PeriodStatsSnapshot {
                                     cache_version: ver,
+                                    admin_epoch: epoch,
                                     period_tag: ptag_bg,
                                     fetched_at: Instant::now(),
                                     stats,
@@ -257,19 +300,118 @@ impl AppState {
                     }
                     return Ok(snap.stats.clone());
                 }
+                let fresh = snap.cache_version == current_ver
+                    && snap.admin_epoch == current_epoch
+                    && snap.period_tag == ptag
+                    && snap.fetched_at.elapsed() < Duration::from_secs(60);
+                if fresh {
+                    return Ok(snap.stats.clone());
+                }
             }
         }
         let stats = self
             .store
             .get_hub_stats_for_period(pf.as_deref(), pt.as_deref())
             .await?;
+        if stats.total_cells >= 10_000 {
+            self.large_dataset.store(true, Ordering::Release);
+        }
         let mut w = self.stats_3y_snapshot.write().await;
         *w = Some(PeriodStatsSnapshot {
             cache_version: current_ver,
+            admin_epoch: current_epoch,
             period_tag: ptag,
             fetched_at: Instant::now(),
             stats: stats.clone(),
         });
+        Ok(stats)
+    }
+
+    pub async fn get_stats_for_period_cached(
+        &self,
+        period_from: Option<&str>,
+        period_to: Option<&str>,
+        period_key: &str,
+    ) -> Result<HubStats, crate::store::StoreError> {
+        let current_ver = self.cache.version();
+        let current_epoch = self.stats_admin_epoch.load(Ordering::Acquire);
+        let is_large = self.large_dataset.load(Ordering::Acquire);
+        if let Some(snap_ref) = self.period_stats_cache.get(period_key) {
+            let snap = snap_ref.value();
+            if is_large || snap.stats.total_cells >= 10_000 {
+                let fresh = snap.admin_epoch == current_epoch
+                    && snap.fetched_at.elapsed() < Duration::from_secs(300);
+                if fresh {
+                    return Ok(snap.stats.clone());
+                }
+                if self
+                    .period_stats_refreshing
+                    .insert(period_key.to_string(), ())
+                    .is_none()
+                {
+                    let state = self.clone();
+                    let pf_bg = period_from.map(ToOwned::to_owned);
+                    let pt_bg = period_to.map(ToOwned::to_owned);
+                    let key_bg = period_key.to_string();
+                    tokio::spawn(async move {
+                        let ver = state.cache.version();
+                        let epoch = state.stats_admin_epoch.load(Ordering::Acquire);
+                        if let Ok(stats) = state
+                            .store
+                            .get_hub_stats_for_period(pf_bg.as_deref(), pt_bg.as_deref())
+                            .await
+                        {
+                            if stats.total_cells >= 10_000 {
+                                state.large_dataset.store(true, Ordering::Release);
+                            }
+                            if state.period_stats_cache.len() >= 64
+                                && !state.period_stats_cache.contains_key(&key_bg)
+                            {
+                                state.period_stats_cache.clear();
+                            }
+                            state.period_stats_cache.insert(
+                                key_bg.clone(),
+                                PeriodStatsSnapshot {
+                                    cache_version: ver,
+                                    admin_epoch: epoch,
+                                    period_tag: key_bg.clone(),
+                                    fetched_at: Instant::now(),
+                                    stats,
+                                },
+                            );
+                        }
+                        state.period_stats_refreshing.remove(&key_bg);
+                    });
+                }
+                return Ok(snap.stats.clone());
+            }
+            let fresh = snap.cache_version == current_ver
+                && snap.admin_epoch == current_epoch
+                && snap.fetched_at.elapsed() < Duration::from_secs(60);
+            if fresh {
+                return Ok(snap.stats.clone());
+            }
+        }
+        let stats = self
+            .store
+            .get_hub_stats_for_period(period_from, period_to)
+            .await?;
+        if stats.total_cells >= 10_000 {
+            self.large_dataset.store(true, Ordering::Release);
+        }
+        if self.period_stats_cache.len() >= 64 && !self.period_stats_cache.contains_key(period_key) {
+            self.period_stats_cache.clear();
+        }
+        self.period_stats_cache.insert(
+            period_key.to_string(),
+            PeriodStatsSnapshot {
+                cache_version: current_ver,
+                admin_epoch: current_epoch,
+                period_tag: period_key.to_string(),
+                fetched_at: Instant::now(),
+                stats: stats.clone(),
+            },
+        );
         Ok(stats)
     }
 
@@ -1721,8 +1863,7 @@ async fn api_stats(
             }
         } else {
             match state
-                .store
-                .get_hub_stats_for_period(period_from.as_deref(), period_to.as_deref())
+                .get_stats_for_period_cached(period_from.as_deref(), period_to.as_deref(), &period_key)
                 .await
             {
                 Ok(s) => s,
@@ -2557,6 +2698,7 @@ async fn api_admin_patch_source(
     }
     match state.store.set_source_status(&id, &status).await {
         Ok(true) => {
+            state.bump_stats_admin_epoch();
             state.cache.invalidate_all();
             json_with_oms(StatusCode::OK, json!({ "ok": true, "id": id, "status": status }))
         }
@@ -2599,6 +2741,7 @@ async fn api_admin_prune_isolated_offline(
     {
         Ok(report) => {
             if !dry_run && report.deleted_cells > 0 {
+                state.bump_stats_admin_epoch();
                 state.cache.invalidate_all();
             }
             json_with_oms(
@@ -2639,6 +2782,7 @@ async fn api_admin_clear_source_cells(
         Ok(deleted) => {
             *state.stats_snapshot.write().await = None;
             *state.stats_3y_snapshot.write().await = None;
+            state.bump_stats_admin_epoch();
             state.cache.invalidate_all();
             json_with_oms(
                 StatusCode::OK,
@@ -2689,6 +2833,7 @@ async fn api_admin_federation_sync(
         .store
         .record_federation_sync(&source_id, safe_url.as_str(), synced_cells as i64)
         .await;
+    state.bump_stats_admin_epoch();
     state.cache.invalidate_all();
     json_with_oms(
         StatusCode::OK,

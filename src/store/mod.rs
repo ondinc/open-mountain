@@ -772,11 +772,21 @@ impl Store {
                     LEFT JOIN (
                       SELECT
                         source_id,
-                        COUNT(DISTINCT ((lat_idx::bigint << 32) | (lon_idx::bigint & 4294967295))) AS cell_count,
-                        COALESCE(SUM(sample_count), 0)::BIGINT AS sample_count,
+                        COUNT(*)::BIGINT AS cell_count,
+                        COALESCE(SUM(cell_samples), 0)::BIGINT AS sample_count,
                         MAX(last_observed_date) AS last_observed_date,
-                        MAX(updated_at) AS last_updated_at
-                      FROM signal_cells
+                        MAX(last_updated_at) AS last_updated_at
+                      FROM (
+                        SELECT
+                          source_id,
+                          lat_idx,
+                          lon_idx,
+                          SUM(sample_count)::BIGINT AS cell_samples,
+                          MAX(last_observed_date) AS last_observed_date,
+                          MAX(updated_at) AS last_updated_at
+                        FROM signal_cells
+                        GROUP BY source_id, lat_idx, lon_idx
+                      ) per_source_cell
                       GROUP BY source_id
                     ) agg ON agg.source_id = s.id
                     WHERE s.status = 'active'
@@ -815,11 +825,21 @@ impl Store {
                     LEFT JOIN (
                       SELECT
                         source_id,
-                        COUNT(DISTINCT (lat_idx || ':' || lon_idx)) AS cell_count,
-                        COALESCE(SUM(sample_count), 0) AS sample_count,
+                        COUNT(*) AS cell_count,
+                        COALESCE(SUM(cell_samples), 0) AS sample_count,
                         MAX(last_observed_date) AS last_observed_date,
-                        MAX(updated_at) AS last_updated_at
-                      FROM signal_cells
+                        MAX(last_updated_at) AS last_updated_at
+                      FROM (
+                        SELECT
+                          source_id,
+                          lat_idx,
+                          lon_idx,
+                          SUM(sample_count) AS cell_samples,
+                          MAX(last_observed_date) AS last_observed_date,
+                          MAX(updated_at) AS last_updated_at
+                        FROM signal_cells
+                        GROUP BY source_id, lat_idx, lon_idx
+                      ) per_source_cell
                       GROUP BY source_id
                     ) agg ON agg.source_id = s.id
                     WHERE s.status = 'active'
@@ -868,31 +888,49 @@ impl Store {
             active_sources,
         ) = match self {
             Self::Postgres(pool) => {
-                let mut conds = vec!["s.status = 'active'".to_string()];
+                let mut cell_conds = vec!["c.source_id IN (SELECT id FROM sources WHERE status = 'active')".to_string()];
+                let mut exists_conds = vec!["c.source_id = s.id".to_string()];
+                let mut rollup_conds = vec!["c.zoom = 5".to_string(), "s.status = 'active'".to_string()];
                 let mut idx = 1usize;
                 if period_from.is_some() {
-                    conds.push(format!("c.period_month >= ${idx}"));
+                    cell_conds.push(format!("c.period_month >= ${idx}"));
+                    exists_conds.push(format!("c.period_month >= ${idx}"));
+                    rollup_conds.push(format!("c.period_month >= ${idx}"));
                     idx += 1;
                 }
                 if period_to.is_some() {
-                    conds.push(format!("c.period_month <= ${idx}"));
+                    cell_conds.push(format!("c.period_month <= ${idx}"));
+                    exists_conds.push(format!("c.period_month <= ${idx}"));
+                    rollup_conds.push(format!("c.period_month <= ${idx}"));
                 }
-                let where_sql = conds.join(" AND ");
+                let cell_where_sql = cell_conds.join(" AND ");
+                let exists_where_sql = exists_conds.join(" AND ");
+                let rollup_where_sql = rollup_conds.join(" AND ");
                 let agg_sql = format!(
                     r#"
+                    WITH per_cell AS (
+                      SELECT
+                        c.lat_idx,
+                        c.lon_idx,
+                        COALESCE(SUM(c.sample_count), 0)::BIGINT AS cell_samples,
+                        COALESCE(SUM(GREATEST(c.sample_count - c.radio_ltem_count, 0)), 0)::BIGINT AS cell_phone_samples,
+                        COALESCE(SUM(c.radio_ltem_count), 0)::BIGINT AS cell_ltem_samples,
+                        MAX(c.last_observed_date) AS last_observed_date,
+                        MAX(c.updated_at) AS last_updated_at
+                      FROM signal_cells c
+                      WHERE {cell_where_sql}
+                      GROUP BY c.lat_idx, c.lon_idx
+                    )
                     SELECT
-                      COUNT(DISTINCT ((c.lat_idx::bigint << 32) | (c.lon_idx::bigint & 4294967295))) AS total_cells,
-                      COALESCE(SUM(c.sample_count), 0)::BIGINT AS total_samples,
-                      COUNT(DISTINCT CASE WHEN c.radio_ltem_count < c.sample_count THEN ((c.lat_idx::bigint << 32) | (c.lon_idx::bigint & 4294967295)) END) AS smartphone_cells,
-                      COALESCE(SUM(GREATEST(c.sample_count - c.radio_ltem_count, 0)), 0)::BIGINT AS smartphone_samples,
-                      COUNT(DISTINCT CASE WHEN c.radio_ltem_count > 0 THEN ((c.lat_idx::bigint << 32) | (c.lon_idx::bigint & 4294967295)) END) AS ltem_cells,
-                      COALESCE(SUM(c.radio_ltem_count), 0)::BIGINT AS ltem_samples,
-                      MAX(c.last_observed_date) AS last_observed_date,
-                      MAX(c.updated_at) AS last_updated_at,
-                      COUNT(DISTINCT c.source_id) AS active_sources
-                    FROM signal_cells c
-                    JOIN sources s ON s.id = c.source_id
-                    WHERE {where_sql}
+                      COUNT(*)::BIGINT AS total_cells,
+                      COALESCE(SUM(cell_samples), 0)::BIGINT AS total_samples,
+                      COUNT(*) FILTER (WHERE cell_phone_samples > 0)::BIGINT AS smartphone_cells,
+                      COALESCE(SUM(cell_phone_samples), 0)::BIGINT AS smartphone_samples,
+                      COUNT(*) FILTER (WHERE cell_ltem_samples > 0)::BIGINT AS ltem_cells,
+                      COALESCE(SUM(cell_ltem_samples), 0)::BIGINT AS ltem_samples,
+                      MAX(last_observed_date) AS last_observed_date,
+                      MAX(last_updated_at) AS last_updated_at
+                    FROM per_cell
                     "#
                 );
                 let mut q_agg = sqlx::query(&agg_sql);
@@ -906,12 +944,28 @@ impl Store {
                 let reg: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sources WHERE status = 'active'")
                     .fetch_one(pool)
                     .await?;
+                let active_sql = format!(
+                    r#"
+                    SELECT COUNT(*)::BIGINT
+                    FROM sources s
+                    WHERE s.status = 'active'
+                      AND EXISTS (SELECT 1 FROM signal_cells c WHERE {exists_where_sql})
+                    "#
+                );
+                let mut q_active = sqlx::query_scalar::<_, i64>(&active_sql);
+                if let Some(f) = period_from {
+                    q_active = q_active.bind(f);
+                }
+                if let Some(t) = period_to {
+                    q_active = q_active.bind(t);
+                }
+                let active_sources: i64 = q_active.fetch_one(pool).await?;
                 let carrier_sql = format!(
                     r#"
                     SELECT c.carrier, COALESCE(SUM(c.sample_count), 0)::BIGINT AS cnt
-                    FROM signal_cells c
+                    FROM signal_tile_rollups c
                     JOIN sources s ON s.id = c.source_id
-                    WHERE {where_sql}
+                    WHERE {rollup_where_sql}
                     GROUP BY c.carrier
                     ORDER BY cnt DESC, c.carrier ASC
                     "#
@@ -939,33 +993,51 @@ impl Store {
                     agg.get::<Option<String>, _>("last_updated_at"),
                     list,
                     reg,
-                    agg.get::<i64, _>("active_sources"),
+                    active_sources,
                 )
             }
             Self::Sqlite(pool) => {
-                let mut conds = vec!["s.status = 'active'".to_string()];
+                let mut cell_conds = vec!["c.source_id IN (SELECT id FROM sources WHERE status = 'active')".to_string()];
+                let mut exists_conds = vec!["c.source_id = s.id".to_string()];
+                let mut rollup_conds = vec!["c.zoom = 5".to_string(), "s.status = 'active'".to_string()];
                 if period_from.is_some() {
-                    conds.push("c.period_month >= ?".to_string());
+                    cell_conds.push("c.period_month >= ?".to_string());
+                    exists_conds.push("c.period_month >= ?".to_string());
+                    rollup_conds.push("c.period_month >= ?".to_string());
                 }
                 if period_to.is_some() {
-                    conds.push("c.period_month <= ?".to_string());
+                    cell_conds.push("c.period_month <= ?".to_string());
+                    exists_conds.push("c.period_month <= ?".to_string());
+                    rollup_conds.push("c.period_month <= ?".to_string());
                 }
-                let where_sql = conds.join(" AND ");
+                let cell_where_sql = cell_conds.join(" AND ");
+                let exists_where_sql = exists_conds.join(" AND ");
+                let rollup_where_sql = rollup_conds.join(" AND ");
                 let agg_sql = format!(
                     r#"
+                    WITH per_cell AS (
+                      SELECT
+                        c.lat_idx,
+                        c.lon_idx,
+                        COALESCE(SUM(c.sample_count), 0) AS cell_samples,
+                        COALESCE(SUM(CASE WHEN c.sample_count > c.radio_ltem_count THEN c.sample_count - c.radio_ltem_count ELSE 0 END), 0) AS cell_phone_samples,
+                        COALESCE(SUM(c.radio_ltem_count), 0) AS cell_ltem_samples,
+                        MAX(c.last_observed_date) AS last_observed_date,
+                        MAX(c.updated_at) AS last_updated_at
+                      FROM signal_cells c
+                      WHERE {cell_where_sql}
+                      GROUP BY c.lat_idx, c.lon_idx
+                    )
                     SELECT
-                      COUNT(DISTINCT (c.lat_idx || ':' || c.lon_idx)) AS total_cells,
-                      COALESCE(SUM(c.sample_count), 0) AS total_samples,
-                      COUNT(DISTINCT CASE WHEN c.radio_ltem_count < c.sample_count THEN (c.lat_idx || ':' || c.lon_idx) END) AS smartphone_cells,
-                      COALESCE(SUM(CASE WHEN c.sample_count > c.radio_ltem_count THEN c.sample_count - c.radio_ltem_count ELSE 0 END), 0) AS smartphone_samples,
-                      COUNT(DISTINCT CASE WHEN c.radio_ltem_count > 0 THEN (c.lat_idx || ':' || c.lon_idx) END) AS ltem_cells,
-                      COALESCE(SUM(c.radio_ltem_count), 0) AS ltem_samples,
-                      MAX(c.last_observed_date) AS last_observed_date,
-                      MAX(c.updated_at) AS last_updated_at,
-                      COUNT(DISTINCT c.source_id) AS active_sources
-                    FROM signal_cells c
-                    JOIN sources s ON s.id = c.source_id
-                    WHERE {where_sql}
+                      COUNT(*) AS total_cells,
+                      COALESCE(SUM(cell_samples), 0) AS total_samples,
+                      COALESCE(SUM(CASE WHEN cell_phone_samples > 0 THEN 1 ELSE 0 END), 0) AS smartphone_cells,
+                      COALESCE(SUM(cell_phone_samples), 0) AS smartphone_samples,
+                      COALESCE(SUM(CASE WHEN cell_ltem_samples > 0 THEN 1 ELSE 0 END), 0) AS ltem_cells,
+                      COALESCE(SUM(cell_ltem_samples), 0) AS ltem_samples,
+                      MAX(last_observed_date) AS last_observed_date,
+                      MAX(last_updated_at) AS last_updated_at
+                    FROM per_cell
                     "#
                 );
                 let mut q_agg = sqlx::query(&agg_sql);
@@ -979,12 +1051,28 @@ impl Store {
                 let reg: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sources WHERE status = 'active'")
                     .fetch_one(pool)
                     .await?;
+                let active_sql = format!(
+                    r#"
+                    SELECT COUNT(*)
+                    FROM sources s
+                    WHERE s.status = 'active'
+                      AND EXISTS (SELECT 1 FROM signal_cells c WHERE {exists_where_sql})
+                    "#
+                );
+                let mut q_active = sqlx::query_scalar::<_, i64>(&active_sql);
+                if let Some(f) = period_from {
+                    q_active = q_active.bind(f);
+                }
+                if let Some(t) = period_to {
+                    q_active = q_active.bind(t);
+                }
+                let active_sources: i64 = q_active.fetch_one(pool).await?;
                 let carrier_sql = format!(
                     r#"
                     SELECT c.carrier, COALESCE(SUM(c.sample_count), 0) AS cnt
-                    FROM signal_cells c
+                    FROM signal_tile_rollups c
                     JOIN sources s ON s.id = c.source_id
-                    WHERE {where_sql}
+                    WHERE {rollup_where_sql}
                     GROUP BY c.carrier
                     ORDER BY cnt DESC, c.carrier ASC
                     "#
@@ -1012,7 +1100,7 @@ impl Store {
                     agg.get::<Option<String>, _>("last_updated_at"),
                     list,
                     reg,
-                    agg.get::<i64, _>("active_sources"),
+                    active_sources,
                 )
             }
         };

@@ -513,7 +513,7 @@ impl OmsLiveHub {
             .into_iter()
             .map(|(k, (dt, agg))| (k, dt, agg))
             .collect();
-        pulse_items.sort_by(|a, b| b.1.cmp(&a.1));
+        pulse_items.sort_by_key(|a| std::cmp::Reverse(a.1));
         pulse_items.truncate(16);
 
         let hydrated_pulses: Vec<LivePulseEvent> = pulse_items
