@@ -866,13 +866,6 @@
     return isDark() ? '#22c55e' : '#16a34a';
   }
 
-  function bucketTone(b) {
-    if (!b || !b.samples) return '';
-    if (b.offline > b.good && b.offline >= b.weak) return 'is-offline';
-    if (b.weak > b.good) return 'is-weak';
-    return 'is-good';
-  }
-
   function ensureLivePulseLayers() {
     try {
       if (!map.getSource('oms-live-pulses')) {
@@ -1016,10 +1009,16 @@
       var s = Number(b.samples || 0);
       var scale = s > 0 ? Math.max(0.18, Math.pow(s / maxSamples, 0.72)) : 0.09;
       var bar = document.createElement('span');
-      bar.className = 'spark-bar' + (s > 0 ? ' ' + bucketTone(b) : '');
+      bar.className = 'spark-bar' + (s > 0 ? ' is-good' : '');
       bar.style.transform = 'scaleY(' + scale.toFixed(3) + ')';
       var tLabel = b.minuteEpoch ? new Date(b.minuteEpoch * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-      bar.title = (tLabel ? tLabel + ' · ' : '') + s.toLocaleString() + ' samples';
+      var tip = (tLabel ? tLabel + ' · ' : '') + s.toLocaleString() + ' samples';
+      if (s > 0) {
+        tip += ' (good ' + Number(b.good || 0).toLocaleString()
+          + ' / weak ' + Number(b.weak || 0).toLocaleString()
+          + ' / offline ' + Number(b.offline || 0).toLocaleString() + ')';
+      }
+      bar.title = tip;
       frag.appendChild(bar);
     }
     liveSparkEl.innerHTML = '';

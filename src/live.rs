@@ -100,6 +100,8 @@ struct RegionAgg {
     offline: i64,
     level_sum: i64,
     level_count: i64,
+    dbm_sum: i64,
+    dbm_count: i64,
     radio_5g: i64,
     radio_lte: i64,
     radio_ltem: i64,
@@ -109,20 +111,30 @@ struct RegionAgg {
 type HydratedRegionKey = (i64, i32, i32, String);
 type HydratedRegionEntry = (DateTime<Utc>, RegionAgg);
 
-fn classify_status(reachable: i64, offline: i64, level_sum: i64, level_count: i64) -> &'static str {
+fn classify_status(
+    reachable: i64,
+    offline: i64,
+    level_sum: i64,
+    level_count: i64,
+    dbm_sum: i64,
+    dbm_count: i64,
+) -> &'static str {
     let total = reachable + offline;
     if total == 0 {
         return "good";
     }
     let reachable_rate = reachable as f64 / total as f64;
-    let avg_level_weak = level_count > 0 && (level_sum as f64 / level_count as f64) < 2.2;
-    if reachable_rate < 0.35 {
-        "offline"
-    } else if reachable_rate < 0.75 || avg_level_weak {
-        "weak"
+    let avg_level = if level_count > 0 {
+        Some(level_sum as f64 / level_count as f64)
     } else {
-        "good"
-    }
+        None
+    };
+    let avg_dbm = if dbm_count > 0 {
+        Some((dbm_sum as f64 / dbm_count as f64).round() as i64)
+    } else {
+        None
+    };
+    crate::oms::classify_status(reachable_rate, avg_dbm, avg_level, None)
 }
 
 fn classify_network(samples: i64, ltem: i64) -> &'static str {
@@ -311,7 +323,14 @@ impl OmsLiveHub {
             }
             bucket_add.samples += s;
             bucket_add.cells += 1;
-            let st = classify_status(d.reachable_count, d.offline_count, d.level_sum, d.level_count);
+            let st = classify_status(
+                d.reachable_count,
+                d.offline_count,
+                d.level_sum,
+                d.level_count,
+                d.dbm_sum,
+                d.dbm_count,
+            );
             match st {
                 "offline" => bucket_add.offline += 1,
                 "weak" => bucket_add.weak += 1,
@@ -330,6 +349,8 @@ impl OmsLiveHub {
             reg.offline += d.offline_count.max(0);
             reg.level_sum += d.level_sum;
             reg.level_count += d.level_count.max(0);
+            reg.dbm_sum += d.dbm_sum;
+            reg.dbm_count += d.dbm_count.max(0);
             reg.radio_5g += d.radio_5g_count.max(0);
             reg.radio_lte += d.radio_lte_count.max(0);
             reg.radio_ltem += ltem;
@@ -362,7 +383,7 @@ impl OmsLiveHub {
                     lon,
                     cells: r.cells,
                     samples: r.samples,
-                    status: classify_status(r.reachable, r.offline, r.level_sum, r.level_count),
+                    status: classify_status(r.reachable, r.offline, r.level_sum, r.level_count, r.dbm_sum, r.dbm_count),
                     network: classify_network(r.samples, r.radio_ltem),
                     radio: classify_radio(r.radio_5g, r.radio_lte, r.radio_ltem, r.radio_3g),
                     source_kind: kind.clone(),
@@ -452,7 +473,14 @@ impl OmsLiveHub {
             });
             entry.samples += s;
             entry.cells += 1;
-            match classify_status(row.reachable_count, row.offline_count, row.level_sum, row.level_count) {
+            match classify_status(
+                row.reachable_count,
+                row.offline_count,
+                row.level_sum,
+                row.level_count,
+                0,
+                0,
+            ) {
                 "offline" => entry.offline += 1,
                 "weak" => entry.weak += 1,
                 _ => entry.good += 1,
@@ -497,7 +525,7 @@ impl OmsLiveHub {
                 lon: ((lon_bin as f64 + 0.5) / 10.0 * 100.0).round() / 100.0,
                 cells: r.cells,
                 samples: r.samples,
-                status: classify_status(r.reachable, r.offline, r.level_sum, r.level_count),
+                status: classify_status(r.reachable, r.offline, r.level_sum, r.level_count, r.dbm_sum, r.dbm_count),
                 network: classify_network(r.samples, r.radio_ltem),
                 radio: classify_radio(r.radio_5g, r.radio_lte, r.radio_ltem, r.radio_3g),
                 source_kind: kind,
@@ -596,5 +624,13 @@ mod tests {
             received += 1;
         }
         assert_eq!(received, 3);
+    }
+
+    #[test]
+    fn classify_status_matches_oms_map_thresholds() {
+        assert_eq!(classify_status(1, 0, 2, 1, -90, 1), "good");
+        assert_eq!(classify_status(1, 0, 1, 1, -97, 1), "weak");
+        assert_eq!(classify_status(1, 0, 3, 1, -110, 1), "weak");
+        assert_eq!(classify_status(0, 1, 0, 0, 0, 0), "offline");
     }
 }
