@@ -756,11 +756,19 @@
       if (!tbody || !Array.isArray(data.contributors)) return;
       tbody.innerHTML = data.contributors.map(function (c) {
         var name = c.websiteUrl ? '<a href="' + encodeURI(c.websiteUrl) + '" target="_blank" rel="noopener">' + escapeHtml(c.name) + '</a>' : escapeHtml(c.name);
+        var lastCell;
+        if (c.lastUpdatedAt) {
+          var formatted = window.__omnFormatLocalTime ? window.__omnFormatLocalTime(c.lastUpdatedAt, 'compact') : null;
+          var label = formatted || c.lastObservedDate || c.lastUpdatedAt.slice(0, 10);
+          lastCell = '<time data-local-time="' + escapeHtml(c.lastUpdatedAt) + '" data-local-time-mode="compact" datetime="' + escapeHtml(c.lastUpdatedAt) + '" title="UTC: ' + escapeHtml(c.lastUpdatedAt) + '">' + escapeHtml(label) + '</time>';
+        } else {
+          lastCell = escapeHtml(c.lastObservedDate || '—');
+        }
         return '<tr><td>' + name + ' <span class="mono muted" style="font-size:12px;">' + escapeHtml(c.id) + '</span></td>'
           + '<td><span class="kind-tag">' + escapeHtml(c.kind) + '</span></td>'
           + '<td class="num mono">' + Number(c.cellCount || 0).toLocaleString() + '</td>'
           + '<td class="num mono">' + Number(c.sampleCount || 0).toLocaleString() + '</td>'
-          + '<td class="mono muted">' + escapeHtml(c.lastObservedDate || '—') + '</td></tr>';
+          + '<td class="mono muted">' + lastCell + '</td></tr>';
       }).join('');
     } catch (e) {}
   }

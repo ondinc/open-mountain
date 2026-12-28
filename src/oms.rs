@@ -265,6 +265,8 @@ pub struct ContributorSummary {
     pub sample_count: i64,
     #[serde(rename = "lastObservedDate")]
     pub last_observed_date: Option<String>,
+    #[serde(rename = "lastUpdatedAt")]
+    pub last_updated_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -294,6 +296,8 @@ pub struct HubStats {
     pub registered_sources: i64,
     #[serde(rename = "lastObservedDate")]
     pub last_observed_date: Option<String>,
+    #[serde(rename = "lastUpdatedAt")]
+    pub last_updated_at: Option<String>,
 }
 
 #[derive(Debug, Clone)]

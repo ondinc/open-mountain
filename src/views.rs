@@ -76,6 +76,7 @@ const SHARED_CSS: &str = include_str!("../assets/styles.css");
 const SIGNAL_PAGE_JS: &str = include_str!("../assets/signal-page.js");
 const THEME_INIT_SCRIPT: &str = "(function(){try{var t=localStorage.getItem('omn-theme');if(t==='dark'||t==='light'){document.documentElement.dataset.theme=t;}else{document.documentElement.dataset.theme='light';}}catch(e){document.documentElement.dataset.theme='light';}})();";
 const THEME_TOGGLE_SCRIPT: &str = "document.getElementById('theme-toggle')?.addEventListener('click',function(){var r=document.documentElement;var next=r.dataset.theme==='dark'?'light':'dark';r.dataset.theme=next;this.textContent=next==='dark'?'LIGHT':'DARK';try{localStorage.setItem('omn-theme',next);}catch(e){}window.dispatchEvent(new CustomEvent('omn-theme-change',{detail:{theme:next}}));});(function(){var b=document.getElementById('theme-toggle');if(b){b.textContent=document.documentElement.dataset.theme==='dark'?'LIGHT':'DARK';}})();";
+const LOCAL_TIME_SCRIPT: &str = r#"(function(){function parseUtc(iso){try{if(typeof Temporal!=='undefined'&&Temporal.Instant){return new Date(Temporal.Instant.from(iso).epochMilliseconds);}}catch(e){}var d=new Date(iso);return isNaN(d.getTime())?null:d;}window.__omnFormatLocalTime=function(iso,mode){var d=parseUtc(iso);if(!d)return null;var dateStr=new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit'}).format(d);var lang=document.documentElement.lang||undefined;var parts=new Intl.DateTimeFormat(lang,{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZoneName:'short'}).formatToParts(d);var hh='',mm='',tz='';for(var i=0;i<parts.length;i++){if(parts[i].type==='hour')hh=parts[i].value;else if(parts[i].type==='minute')mm=parts[i].value;else if(parts[i].type==='timeZoneName')tz=parts[i].value;}var timeStr=(hh&&mm)?(hh+':'+mm+(tz?' '+tz:'')):tz;var full=timeStr?(dateStr+' '+timeStr):dateStr;if(mode==='ledger')return {date:dateStr,time:timeStr,full:full};return full;};var els=document.querySelectorAll('time[data-local-time]');for(var i=0;i<els.length;i++){var el=els[i];var iso=el.getAttribute('data-local-time');if(!iso)continue;var mode=el.getAttribute('data-local-time-mode')||'compact';var res=window.__omnFormatLocalTime(iso,mode);if(!res)continue;if(mode==='ledger'){el.textContent=res.date;el.setAttribute('title',res.full+' (UTC: '+iso+')');var sub=el.parentElement&&el.parentElement.parentElement?el.parentElement.parentElement.querySelector('[data-local-time-sub]'):null;if(sub&&res.time)sub.textContent=res.time;}else{el.textContent=res;el.setAttribute('title','UTC: '+iso);}}})();"#;
 
 const LOGO_SVG: &str = "<svg width=\"20\" height=\"16\" viewBox=\"0 0 24 18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linejoin=\"miter\" aria-hidden=\"true\"><path d=\"M1.5 16.5L9 3.5L13.5 11L16.5 6.5L22.5 16.5H1.5Z\"/></svg>";
 
@@ -226,7 +227,7 @@ fn layout_shell(
       <div>{t_maintainer}</div>
     </div>
   </footer>
-  <script>{THEME_TOGGLE_SCRIPT}{extra_script}</script>
+  <script>{THEME_TOGGLE_SCRIPT}{LOCAL_TIME_SCRIPT}{extra_script}</script>
 </body>
 </html>"#,
         lang = locale.code(),
@@ -333,8 +334,9 @@ pub fn render_home_page(
         <div class="ledger-val">{sources}</div>
       </div>
       <div class="ledger-item">
-        <div class="ledger-label">Last Observed</div>
+        <div class="ledger-label">Last Updated</div>
         <div class="ledger-val" style="font-size:21px; padding-top:5px;">{last_obs}</div>
+        {last_obs_sub}
       </div>
     </section>
 
@@ -412,7 +414,26 @@ pub fn render_home_page(
         cells = fmt_num(stats.total_cells),
         samples = fmt_num(stats.total_samples),
         sources = fmt_num(stats.registered_sources),
-        last_obs = esc(stats.last_observed_date.as_deref().unwrap_or("—")),
+        last_obs = match stats.last_updated_at.as_deref() {
+            Some(iso) if !iso.is_empty() => {
+                let fallback = stats
+                    .last_observed_date
+                    .as_deref()
+                    .unwrap_or_else(|| &iso[..iso.len().min(10)]);
+                format!(
+                    "<time data-local-time=\"{}\" data-local-time-mode=\"ledger\" datetime=\"{}\">{}</time>",
+                    esc(iso),
+                    esc(iso),
+                    esc(fallback),
+                )
+            }
+            _ => esc(stats.last_observed_date.as_deref().unwrap_or("—")),
+        },
+        last_obs_sub = if stats.last_updated_at.as_deref().is_some_and(|s| !s.is_empty()) {
+            "<div class=\"ledger-sub\" data-local-time-sub>UTC</div>"
+        } else {
+            ""
+        },
         why_h = tx(locale, "なぜつくるのか — 山にある2つの壁", "Why we build this — two gaps in mountain safety"),
         why_p = tx(
             locale,
@@ -529,6 +550,21 @@ pub fn render_signal_hub_page(
             ),
             None => esc(&c.name),
         };
+        let last_html = match c.last_updated_at.as_deref() {
+            Some(iso) if !iso.is_empty() => {
+                let fallback = c
+                    .last_observed_date
+                    .as_deref()
+                    .unwrap_or_else(|| &iso[..iso.len().min(10)]);
+                format!(
+                    "<time data-local-time=\"{}\" data-local-time-mode=\"compact\" datetime=\"{}\">{}</time>",
+                    esc(iso),
+                    esc(iso),
+                    esc(fallback),
+                )
+            }
+            _ => esc(c.last_observed_date.as_deref().unwrap_or("—")),
+        };
         contributor_rows.push_str(&format!(
             "<tr><td>{} <span class=\"mono muted\" style=\"font-size:12px;\">{}</span></td><td><span class=\"kind-tag\">{}</span></td><td class=\"num mono\">{}</td><td class=\"num mono\">{}</td><td class=\"mono muted\">{}</td></tr>",
             name_html,
@@ -536,7 +572,7 @@ pub fn render_signal_hub_page(
             esc(&c.kind),
             fmt_num(c.cell_count),
             fmt_num(c.sample_count),
-            esc(c.last_observed_date.as_deref().unwrap_or("—")),
+            last_html,
         ));
     }
 
@@ -747,7 +783,7 @@ pub fn render_signal_hub_page(
               <th>Kind</th>
               <th class="num">Cells</th>
               <th class="num">Samples</th>
-              <th>Last Observed</th>
+              <th>Last Updated</th>
             </tr>
           </thead>
           <tbody id="contributors-tbody">{contributor_rows}</tbody>

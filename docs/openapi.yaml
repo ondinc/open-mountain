@@ -314,6 +314,19 @@ paths:
       responses:
         "200":
           description: Hub summary statistics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  totalCells: { type: integer }
+                  totalSamples: { type: integer }
+                  lastObservedDate: { type: string, nullable: true }
+                  lastUpdatedAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                    description: Latest cell update timestamp in UTC (ISO 8601 / RFC 3339)
 
   /api/v1/contributors:
     get:
@@ -322,6 +335,26 @@ paths:
       responses:
         "200":
           description: List of active contributors
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  contributors:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        cellCount: { type: integer }
+                        sampleCount: { type: integer }
+                        lastObservedDate: { type: string, nullable: true }
+                        lastUpdatedAt:
+                          type: string
+                          format: date-time
+                          nullable: true
+                          description: Latest cell update timestamp in UTC (ISO 8601 / RFC 3339)
 
   /api/v1/updates:
     get:

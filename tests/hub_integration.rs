@@ -1840,6 +1840,47 @@ async fn test_period_filter_monthly_buckets_and_admin_clear() {
     )
     .await;
     assert_eq!(stats_3y["totalSamples"].as_i64(), Some(7));
+    let last_upd = stats_3y["lastUpdatedAt"].as_str().unwrap_or("");
+    assert!(last_upd.contains('T') && last_upd.ends_with('Z'), "expected RFC 3339 UTC lastUpdatedAt, got: {last_upd}");
+
+    let contrib_json = body_json(
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/contributors")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap(),
+    )
+    .await;
+    let c_upd = contrib_json["contributors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "src-period-a")
+        .and_then(|c| c["lastUpdatedAt"].as_str())
+        .unwrap_or("");
+    assert!(c_upd.contains('T') && c_upd.ends_with('Z'), "expected RFC 3339 UTC contributor lastUpdatedAt, got: {c_upd}");
+
+    let home_resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let home_html = String::from_utf8(body_bytes(home_resp).await.to_vec()).unwrap();
+    assert!(home_html.contains("data-local-time="));
+    assert!(home_html.contains("window.__omnFormatLocalTime"));
+
+    let sig_resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/signal").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let sig_html = String::from_utf8(body_bytes(sig_resp).await.to_vec()).unwrap();
+    assert!(sig_html.contains("data-local-time="));
+    assert!(sig_html.contains("window.__omnFormatLocalTime"));
 
     let stats_old = body_json(
         app.clone()

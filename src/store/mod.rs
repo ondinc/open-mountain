@@ -334,14 +334,16 @@ impl Store {
                       s.website_url,
                       COALESCE(agg.cell_count, 0)::BIGINT AS cell_count,
                       COALESCE(agg.sample_count, 0)::BIGINT AS sample_count,
-                      agg.last_observed_date
+                      agg.last_observed_date,
+                      agg.last_updated_at
                     FROM sources s
                     LEFT JOIN (
                       SELECT
                         source_id,
                         COUNT(DISTINCT ((lat_idx::bigint << 32) | (lon_idx::bigint & 4294967295))) AS cell_count,
                         COALESCE(SUM(sample_count), 0)::BIGINT AS sample_count,
-                        MAX(last_observed_date) AS last_observed_date
+                        MAX(last_observed_date) AS last_observed_date,
+                        MAX(updated_at) AS last_updated_at
                       FROM signal_cells
                       GROUP BY source_id
                     ) agg ON agg.source_id = s.id
@@ -361,6 +363,7 @@ impl Store {
                         cell_count: r.get::<i64, _>("cell_count"),
                         sample_count: r.get::<i64, _>("sample_count"),
                         last_observed_date: r.get("last_observed_date"),
+                        last_updated_at: r.get("last_updated_at"),
                     })
                     .collect())
             }
@@ -374,14 +377,16 @@ impl Store {
                       s.website_url,
                       COALESCE(agg.cell_count, 0) AS cell_count,
                       COALESCE(agg.sample_count, 0) AS sample_count,
-                      agg.last_observed_date
+                      agg.last_observed_date,
+                      agg.last_updated_at
                     FROM sources s
                     LEFT JOIN (
                       SELECT
                         source_id,
                         COUNT(DISTINCT (lat_idx || ':' || lon_idx)) AS cell_count,
                         COALESCE(SUM(sample_count), 0) AS sample_count,
-                        MAX(last_observed_date) AS last_observed_date
+                        MAX(last_observed_date) AS last_observed_date,
+                        MAX(updated_at) AS last_updated_at
                       FROM signal_cells
                       GROUP BY source_id
                     ) agg ON agg.source_id = s.id
@@ -401,6 +406,7 @@ impl Store {
                         cell_count: r.get::<i64, _>("cell_count"),
                         sample_count: r.get::<i64, _>("sample_count"),
                         last_observed_date: r.get("last_observed_date"),
+                        last_updated_at: r.get("last_updated_at"),
                     })
                     .collect())
             }
@@ -424,6 +430,7 @@ impl Store {
             ltem_cells,
             ltem_samples,
             last_observed_date,
+            last_updated_at,
             by_carrier_rows,
             registered_sources,
             active_sources,
@@ -449,6 +456,7 @@ impl Store {
                       COUNT(DISTINCT CASE WHEN c.radio_ltem_count > 0 THEN ((c.lat_idx::bigint << 32) | (c.lon_idx::bigint & 4294967295)) END) AS ltem_cells,
                       COALESCE(SUM(c.radio_ltem_count), 0)::BIGINT AS ltem_samples,
                       MAX(c.last_observed_date) AS last_observed_date,
+                      MAX(c.updated_at) AS last_updated_at,
                       COUNT(DISTINCT c.source_id) AS active_sources
                     FROM signal_cells c
                     JOIN sources s ON s.id = c.source_id
@@ -496,6 +504,7 @@ impl Store {
                     agg.get::<i64, _>("ltem_cells"),
                     agg.get::<i64, _>("ltem_samples"),
                     agg.get::<Option<String>, _>("last_observed_date"),
+                    agg.get::<Option<String>, _>("last_updated_at"),
                     list,
                     reg,
                     agg.get::<i64, _>("active_sources"),
@@ -520,6 +529,7 @@ impl Store {
                       COUNT(DISTINCT CASE WHEN c.radio_ltem_count > 0 THEN (c.lat_idx || ':' || c.lon_idx) END) AS ltem_cells,
                       COALESCE(SUM(c.radio_ltem_count), 0) AS ltem_samples,
                       MAX(c.last_observed_date) AS last_observed_date,
+                      MAX(c.updated_at) AS last_updated_at,
                       COUNT(DISTINCT c.source_id) AS active_sources
                     FROM signal_cells c
                     JOIN sources s ON s.id = c.source_id
@@ -567,6 +577,7 @@ impl Store {
                     agg.get::<i64, _>("ltem_cells"),
                     agg.get::<i64, _>("ltem_samples"),
                     agg.get::<Option<String>, _>("last_observed_date"),
+                    agg.get::<Option<String>, _>("last_updated_at"),
                     list,
                     reg,
                     agg.get::<i64, _>("active_sources"),
@@ -593,6 +604,7 @@ impl Store {
             active_sources,
             registered_sources,
             last_observed_date,
+            last_updated_at,
         })
     }
 

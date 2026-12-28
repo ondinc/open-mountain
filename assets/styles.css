@@ -315,6 +315,13 @@ p:last-child { margin-bottom: 0; }
   margin-top: 6px;
   line-height: 1.1;
 }
+.ledger-sub {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
 @media (max-width: 720px) {
   .ledger { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ledger-item { padding: 16px 12px 16px 0; }
